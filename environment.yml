@@ -1,0 +1,24 @@
+name: mise_prod_tp
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - pip
+  - pip:
+      - pandas
+      - numpy
+      - pyarrow
+      - portion
+      - pydantic
+      - requests
+      - supabase
+      - holidays
+      - flask
+      - matplotlib
+      - seaborn
+      - xgboost
+      - scikit-learn
+      # - mlflow
+      - pytest
+      - ipykernel
+      - python-dotenv
