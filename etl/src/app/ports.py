@@ -2,6 +2,8 @@ import pandas as pd
 from dataclasses import dataclass
 from typing import Callable
 from .filter import Filter 
+
+from datetime import datetime
 from .interval import Interval 
 
     # compare intervals
@@ -10,7 +12,7 @@ from .interval import Interval
 
 @dataclass
 class IDataSource:
-    _fetch_func:Callable[[Interval], pd.DataFrame]
+    _fetch_func:Callable[[tuple[datetime, datetime]], pd.DataFrame]
     
     def fetch(self, interval:Interval) -> pd.DataFrame:
         self._fetch_func(interval)

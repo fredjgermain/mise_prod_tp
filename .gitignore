@@ -6,3 +6,5 @@ __pycache__/
 .pytest_cache/
 
 brainstorm.md
+note.md
+todo.md

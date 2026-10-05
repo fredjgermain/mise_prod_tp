@@ -1,18 +1,18 @@
 
-
-
-class ETLFailure(Exception):
+class ETLError(Exception):
     pass 
 
-
-class ExtractionError(Exception):
-    pass
-
-class TransformationError(Exception):
-    pass
-
-class LoadingError(Exception):
+class ETLFailure(ETLError):
     pass 
 
-class DiscontinuityError(Exception):
+class ExtractionError(ETLError):
+    pass
+
+class TransformationError(ETLError):
+    pass
+
+class LoadingError(ETLError):
+    pass 
+
+class DiscontinuityError(ETLError):
     pass

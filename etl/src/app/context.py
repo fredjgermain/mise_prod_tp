@@ -4,14 +4,16 @@ from .interval import Interval
 
 # change to dataclass for convenience ?
 class ETLContext:
-    def __init__(self, interval:Interval, curated_interval:Interval = None, missing_interval:Interval = None): 
+    def __init__(self, interval:Interval): 
         self.run_id:str = '' # generate run id 
         self.interval:Interval = interval 
-        self.curated_interval:Interval = curated_interval
-        self.missing_interval:Interval = missing_interval
+        self.curated_interval:Interval = None 
+        self.missing_interval:Interval = None 
 
         self.start_time:datetime = datetime.now()
         self.end_time:datetime | None = None 
+
+        self.force = False
 
         self.n_raw:int = 0 
         self.n_curated:int = 0 

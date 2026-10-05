@@ -6,3 +6,6 @@ from datetime import datetime
 class Interval: 
     start:datetime 
     end:datetime 
+
+    def closed() -> 'Interval': 
+        pass 
