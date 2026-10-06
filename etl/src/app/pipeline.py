@@ -1,7 +1,10 @@
 import pandas as pd 
+from dataclasses import fields
+
 from .config import ETLConfig 
 from .context import ETLContext 
-from .interval import Interval 
+import portion as P
+from portion import Interval
 
 from .errors import ( 
     ETLError, 
@@ -64,7 +67,7 @@ class ETLPipeline:
         # find missing time intervals. 
         table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval 
         raw_time = self.config.repo.read(table, time_field) # get raw time serie 
-        raw_interval = Interval.closed(min(raw_time), max(raw_time)) # create raw time interval 
+        raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
         missing_interval = interval - raw_interval 
 
         ext = self.config.source.fetch(missing_interval) 
@@ -114,32 +117,39 @@ class ETLPipeline:
         return s[s.diff() > step] 
 
 
-
-    # replace this methods with a field selection over config.to_dict and context and concatenate them selectively? 
     def _make_report(config:ETLConfig, context:ETLContext) -> ETLReport:
-        return ETLReport( 
-            run_id = context.run_id,
-            interval = context.interval, 
-
-            start_time = context.start_time, 
-            end_time= context.end_time, 
-
-            n_raw = context.n_raw, 
-            n_curated = context.n_curated,
-            n_quarantined= context.n_quarantined,
-
-            error = context.error, 
-
-            pipeline_name = config.pipeline_name, 
-            
-            time_field = config.time_field, 
-            time_delta = config.time_delta, 
-
-            raw_table = config.raw_table, 
-            curated_table = config.curated_table, 
-            quarantine_table = config.quarantine_table, 
-
-            schema = config.schema
+        
+        # destructure config and context into an ETLReport
+        names = {f.name for f in fields(ETLReport)}
+        return ETLReport(
+            **{k:v for k,v in (vars(config) | vars(context)).items() if k in names}
         )
+
+    # # replace this methods with a field selection over config.to_dict and context and concatenate them selectively? 
+    # def _make_report(config:ETLConfig, context:ETLContext) -> ETLReport:
+    #     return ETLReport( 
+    #         run_id = context.run_id,
+    #         interval = context.interval, 
+
+    #         start_time = context.start_time, 
+    #         end_time= context.end_time, 
+
+    #         n_raw = context.n_raw, 
+    #         n_curated = context.n_curated,
+    #         n_quarantined= context.n_quarantined,
+
+    #         error = context.error, 
+
+    #         pipeline_name = config.pipeline_name, 
+            
+    #         time_field = config.time_field, 
+    #         time_delta = config.time_delta, 
+
+    #         raw_table = config.raw_table, 
+    #         curated_table = config.curated_table, 
+    #         quarantine_table = config.quarantine_table, 
+
+    #         schema = config.schema
+    #     )
 
 

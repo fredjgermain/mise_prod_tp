@@ -1,6 +1,8 @@
 import pandas as pd 
 from dataclasses import dataclass
-from ..app.interval import Interval 
+import portion as P
+from portion import Interval
+
 from ..app.ports import IDataSource
 
 

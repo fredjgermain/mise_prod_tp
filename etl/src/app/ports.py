@@ -4,7 +4,8 @@ from typing import Callable
 from .filter import Filter 
 
 from datetime import datetime
-from .interval import Interval 
+import portion as P
+from portion import Interval
 
     # compare intervals
     # difference 

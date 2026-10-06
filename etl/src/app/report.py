@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime 
-from .interval import Interval 
+import portion as P
+from portion import Interval
 
 
 @dataclass
