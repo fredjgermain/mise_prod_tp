@@ -1,5 +1,8 @@
 import pandas as pd 
+import numpy as np 
+import uuid
 from dataclasses import fields
+from datetime import datetime
 
 from .config import ETLConfig 
 from .context import ETLContext 
@@ -11,7 +14,6 @@ from .errors import (
     ETLFailure, 
     ExtractionError, 
     TransformationError, 
-    DiscontinuityError, 
     LoadingError, 
     ) 
 from .report import ETLReport 
@@ -34,9 +36,16 @@ class ETLPipeline:
         self.config = config 
         self.context = None 
 
-    def run(self, interval:Interval, force:bool = False): 
+
+    def monitor(self): 
+        # monitor for schema drift, data drift, 
+        # validate absence of invalid data in curated. 
+        pass 
+
+
+    def run(self, interval:Interval, refresh_raw:bool = False): # force: replace raw with freshly fetched data. 
         # init context 
-        self.context = ETLContext(interval=interval, force=force) 
+        self._init_context(interval, refresh_raw) 
 
         # log( pipeline start ... ) 
         try:
@@ -56,6 +65,13 @@ class ETLPipeline:
             # log( pipeline error ... ) 
             return self._make_report(self.config, self.context)
 
+    def _init_context(self, interval:Interval, refresh_raw:bool):
+        self.context = ETLContext( 
+                run_id=str(uuid.uuid4()), 
+                start_time=datetime.now(), 
+                interval=interval, 
+                refresh_raw=refresh_raw) 
+
 
 
     def _extraction(self) -> pd.DataFrame: 
@@ -68,6 +84,10 @@ class ETLPipeline:
         table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval 
         raw_time = self.config.repo.read(table, time_field) # get raw time serie 
         raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
+        
+        # ! min, max are not enought if there are gaps between min and max. 
+        # ! how to capture all the gaps and make an intervals from them. 
+
         missing_interval = interval - raw_interval 
 
         ext = self.config.source.fetch(missing_interval) 
@@ -82,19 +102,35 @@ class ETLPipeline:
         pre-validate, transform, post-validate 
         returns transformed validated data and quarantined data 
         '''
-        # log( pipeline validation and transformation ... ) 
-        valid_raw, quarantined_raw = self.config.pre_validation(raw)
-        trf = self.config.transformation(valid_raw)
-        valid_trf, quarantined_trf = self.config.post_validation(trf)
+        # log( pipeline validation and transformation ... )  
+        transformation = self.config.transformation 
+        trf = transformation(raw) if transformation else raw 
+        valid, quarantined = self._validations(trf) 
 
-        quarantined = pd.concat([ 
-                quarantine_wrap(quarantined_raw), 
-                quarantine_wrap(quarantined_trf) 
-            ]) # needs to be wrapped 
         # log( pipeline validated and transformed n_curated, and n_quarantined ... ) 
-        return valid_trf, quarantined 
+        return valid, quarantined 
 
 
+    def _validations(self, trf: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+        '''
+        part with Claude 
+        '''
+        valid_mask = np.ones(len(trf), dtype=bool)
+        parts = []
+        for error, validation in self.config.validations.items():
+            passed = np.asarray(validation(trf), dtype=bool)
+            valid_mask &= passed
+            failed = trf[~passed]
+            parts.append(pd.DataFrame({
+                "payload": failed.to_dict("records"),
+                "error": error.__name__,
+            }, index=failed.index))
+
+        quarantined = pd.concat(parts) if parts else pd.DataFrame(columns=["payload", "error"])
+        quarantined["run_id"] = self.context.run_id
+        return trf[valid_mask], quarantined
+            
+        
 
     def _loading(self, data:pd.DataFrame): 
         '''
@@ -104,17 +140,6 @@ class ETLPipeline:
         self.config.repo.upsert(self.config.curated_table, data) 
         # log( pipeline loaded n data to curated ) 
 
-
-
-    # test discontinuity from run. 
-    def _discontinuity(self, s: pd.Series, freq: str | pd.Timedelta | None = None) -> pd.Series:
-        ''' 
-        takes a time serie and a timedelta (daily:1D, hourly:1h) 
-        return time discontinuity 
-        '''
-        deltas = s.diff().dropna() 
-        step = pd.Timedelta(freq) if freq is not None else deltas.min() 
-        return s[s.diff() > step] 
 
 
     def _make_report(config:ETLConfig, context:ETLContext) -> ETLReport:

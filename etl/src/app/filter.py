@@ -1,6 +1,5 @@
-from dataclasses import dataclass
 
+# Filter made with Claude
+from sqlalchemy import ColumnElement
 
-@dataclass
-class Filter: 
-    pass 
+Filter = ColumnElement[bool]

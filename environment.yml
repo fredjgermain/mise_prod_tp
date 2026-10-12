@@ -6,6 +6,7 @@ dependencies:
   - pip
   - pip:
       - pandas
+      - pandera[pandas]
       - numpy
       - pyarrow
       - portion

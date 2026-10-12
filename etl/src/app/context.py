@@ -7,15 +7,17 @@ from portion import Interval
 # change to dataclass for convenience ?
 @dataclass
 class ETLContext:
-    interval:Interval
-    run_id:str = '' # generate run id 
-    curated_interval:Interval = None 
-    missing_interval:Interval = None 
+    run_id:str 
 
-    start_time:datetime = datetime.now()
+    interval:Interval 
+    start_time:datetime 
+
     end_time:datetime | None = None 
+    curated_interval:Interval | None = None 
+    missing_interval:Interval | None = None 
 
-    force = False
+    # force: replace raw with freshly fetched data. 
+    refresh_raw = False 
 
     n_raw:int = 0 
     n_curated:int = 0 

@@ -13,6 +13,3 @@ class TransformationError(ETLError):
 
 class LoadingError(ETLError):
     pass 
-
-class DiscontinuityError(ETLError):
-    pass
