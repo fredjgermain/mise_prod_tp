@@ -1,16 +1,24 @@
 import pandas as pd 
-import time 
-
-from datetime import datetime
-from dataclasses import dataclass
 
 import re 
 import holidays 
 
-# ENTITY ----------------------------------------------------------------------
-@dataclass 
-class HolidayEntity: 
-    pass 
+# For schema validation 
+import pandera.pandas as pa
+from pandera.typing import Series
+
+
+# SCHEMA ----------------------------------------------------------------------
+class HolidayEntity(pa.DataFrameModel): 
+    # date (daily): should always be unique 
+    date: Series[pa.DateTime] = pa.Field(unique=True) 
+
+    # holiday name 
+    holiday: Series[str] 
+
+
+TIME_FIELD = 'date' 
+TIME_DELTA = '1D' 
 
 
 
@@ -38,6 +46,15 @@ def holiday_fetch_realized(years_of_interest:list) -> pd.DataFrame:
 
 
 # TRANSFORMER -----------------------------------------------------------------
+
+def holiday_transformer(data:pd.DataFrame) -> pd.DataFrame: 
+    trf = data.copy() 
+    trf = trf.sort_values(by=TIME_FIELD) 
+
+    # one-hot encode per day. 
+    # data must have the requested interval. 
+    # then dates with no holiday should have 0 instead of null. 
+    return trf 
 
 # VALIDATOR -------------------------------------------------------------------
 

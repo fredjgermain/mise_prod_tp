@@ -82,3 +82,16 @@ def find_discontinuity(s: pd.Series, freq: str | pd.Timedelta | None = None) -> 
     deltas = s.diff().dropna() 
     step = pd.Timedelta(freq) if freq is not None else deltas.min() 
     return s[s.diff() > step] 
+
+
+
+def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Removes leading/trailing whitespace, lowercase, replace whitespaces with '_' """
+    df = df.copy()
+    df.columns = (
+      df.columns
+      .str.strip()                 # remove leading/trailing whitespace
+      .str.lower()                 # lowercase
+      .str.replace(r"\s+", "_", regex=True)  # replace whitespace with "_"
+    )
+    return df

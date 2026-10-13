@@ -103,24 +103,33 @@ class ETLPipeline:
         returns transformed validated data and quarantined data 
         '''
         # log( pipeline validation and transformation ... )  
-        transformation = self.config.transformation 
+        transformation = self.config.transformation       
+        pre_validations = self.config.pre_validations 
+        post_validations = self.config.post_validations 
+        schema = self.config.schema 
+
+        # pre validation 
+        #prev_valid, pre_quarantined = self._validations(raw, pre_validations) 
         trf = transformation(raw) if transformation else raw 
-        valid, quarantined = self._validations(trf) 
+        valid, quarantined  = self._validations(trf, post_validations) 
+
+        # post validation 
 
         # log( pipeline validated and transformed n_curated, and n_quarantined ... ) 
         return valid, quarantined 
 
 
-    def _validations(self, trf: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+
+    def _validations(self, data: pd.DataFrame, validations:dict) -> tuple[pd.DataFrame, pd.DataFrame]:
         '''
         part with Claude 
         '''
-        valid_mask = np.ones(len(trf), dtype=bool)
+        valid_mask = np.ones(len(data), dtype=bool)
         parts = []
-        for error, validation in self.config.validations.items():
-            passed = np.asarray(validation(trf), dtype=bool)
+        for error, validation in validations.items():
+            passed = np.asarray(validation(data), dtype=bool)
             valid_mask &= passed
-            failed = trf[~passed]
+            failed = data[~passed]
             parts.append(pd.DataFrame({
                 "payload": failed.to_dict("records"),
                 "error": error.__name__,
@@ -128,7 +137,7 @@ class ETLPipeline:
 
         quarantined = pd.concat(parts) if parts else pd.DataFrame(columns=["payload", "error"])
         quarantined["run_id"] = self.context.run_id
-        return trf[valid_mask], quarantined
+        return data[valid_mask], quarantined
             
         
 

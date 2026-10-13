@@ -1,22 +1,26 @@
 import requests 
 import pandas as pd 
 from datetime import datetime 
-from dataclasses import dataclass 
 
 # For schema validation 
 import pandera.pandas as pa
 from pandera.typing import Series
 
 from .utils import (
-    find_discontinuity, DiscontinuityError , DuplicateError, InvalidValueError 
-)
+    find_discontinuity, DiscontinuityError , DuplicateError, InvalidValueError )
 
 
 
-# ENTITY ----------------------------------------------------------------------
+# SCHEMA ----------------------------------------------------------------------
 class WeatherSchema(pa.DataFrameModel): 
-    # date: should always be unique 
+    # date (daily): should always be unique 
     date: Series[pa.DateTime] = pa.Field(unique=True) 
+
+    # date: Series[pa.DateTime] = pa.Field( 
+    #     unique=True, 
+    #     nullable=False, 
+    #     metadata={"primary_key": True, 'time_delta':'1D'}, 
+    # ) 
     
     # float: 0+, default to 0 if missing 
     prcp: Series[float] = pa.Field(ge=0, default=0) 
@@ -35,6 +39,23 @@ class WeatherSchema(pa.DataFrameModel):
     thunder: Series[bool] = pa.Field(default=False) 
     icy_rain: Series[bool] = pa.Field(default=False) 
     haze: Series[bool] = pa.Field(default=False) 
+
+
+    # Dataframe wise validation -----------
+    @pa.dataframe_check
+    def dates_sorted(cls, df: pd.DataFrame) -> bool:
+        return df["date"].is_monotonic_increasing
+
+    # useable for continuity, output is FIXABLE post-hoc. 
+    @pa.dataframe_check
+    def dates_continuous(cls, df: pd.DataFrame) -> bool:
+        expected = pd.date_range(
+            start=df["date"].min(),
+            end=df["date"].max(),
+            freq="D",
+        )
+        return df["date"].is_unique and pd.DatetimeIndex(df["date"]).equals(expected)
+
 
 
 TIME_FIELD = 'date' 
@@ -155,10 +176,34 @@ def weather_transformer(data:pd.DataFrame) -> pd.DataFrame:
     trf = trf.sort_values(by=TIME_FIELD) 
 
     # there should not be duplicates in the first place 
+    # there should not be any gaps in time 
     return trf 
 
 
 # VALIDATOR -------------------------------------------------------------------
+def continuity_validation(data, TIME_FIELD, TIME_DELTA):
+    pass
+
+def schema_validation(data, WEATHER_SCHEMA):
+    pass 
+
+
+def pre_validation(data:pd.DataFrame) -> pd.DataFrame:
+    schema_errors = schema_validation(data, WEATHER_SCHEMA) 
+    discontinuity_errors = continuity_validation(data, TIME_FIELD, TIME_DELTA) 
+    df_errors = pd.concat([schema_errors, discontinuity_errors]) 
+
+    # index   column      check           error_type 
+    # 0       <name>      <check_msg>     <error type name>  
+
+    # replace index with payload/row from data. 
+
+    # payload   column      check           error_type 
+    # {...}     <name>      <check_msg>     <error type name> 
+
+
+
+
 WEATHER_VALIDATIONS = { 
     InvalidValueError: lambda df:df['prcp'] < 0, 
 }

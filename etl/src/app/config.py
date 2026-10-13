@@ -24,6 +24,7 @@ class ETLConfig:
     #pre_validation:Callable[[pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame]] 
     transformation:Callable[[pd.DataFrame], pd.DataFrame] 
     #post_validation:Callable[[pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame]] 
-    validations:dict[ Exception, Callable[[pd.DataFrame], list[bool]]] 
+    pre_validations:dict[ Exception, Callable[[pd.DataFrame], list[bool]]] 
+    post_validations:dict[ Exception, Callable[[pd.DataFrame], list[bool]]] 
 
     schema:pa.DataFrameModel 
