@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import datetime 
-import portion as P
 from portion import Interval
 
 
@@ -11,9 +10,8 @@ class ETLContext:
 
     interval:Interval 
     start_time:datetime 
-
     end_time:datetime | None = None 
-    curated_interval:Interval | None = None 
+    
     missing_interval:Interval | None = None 
 
     # force: replace raw with freshly fetched data. 

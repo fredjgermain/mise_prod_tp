@@ -2,23 +2,61 @@ import pandas as pd
 
 import re 
 import holidays 
+from portion import Interval
 
 # For schema validation 
-import pandera.pandas as pa
-from pandera.typing import Series
+import pandera.pandas as pa 
+from pandera.typing import Series 
+
+
+
+# TIME FIELDS -----------------------------------------------------------------
+TIME_FIELD = 'date' 
+TIME_DELTA = '1D' 
 
 
 # SCHEMA ----------------------------------------------------------------------
-class HolidayEntity(pa.DataFrameModel): 
+class HolidayRawEntity(pa.DataFrameModel): 
     # date (daily): should always be unique 
     date: Series[pa.DateTime] = pa.Field(unique=True) 
 
     # holiday name 
     holiday: Series[str] 
 
+    # Dataframe wise validation -----------
+    @pa.dataframe_check
+    def dates_sorted(cls, df: pd.DataFrame) -> bool:
+        return df[TIME_FIELD].is_monotonic_increasing
 
-TIME_FIELD = 'date' 
-TIME_DELTA = '1D' 
+
+class HolidayCuratedEntity(pa.DataFrameModel): 
+    # date (daily): should always be unique 
+    date: Series[pa.DateTime] = pa.Field(unique=True) 
+
+    # # holiday name one-hot encoding 
+    # holiday: Series[str] 
+
+    # Dataframe wise validation -----------
+    @pa.dataframe_check
+    def dates_sorted(cls, df: pd.DataFrame) -> bool:
+        return df[TIME_FIELD].is_monotonic_increasing
+
+    # useable for continuity, output is FIXABLE post-hoc. 
+    @pa.dataframe_check
+    def dates_continuous(cls, df: pd.DataFrame) -> bool:
+        expected = pd.date_range(
+        start=df[TIME_FIELD].min(),
+        end=df[TIME_FIELD].max(),
+        freq="D",
+        )
+        return df[TIME_FIELD].is_unique and pd.DatetimeIndex(df[TIME_FIELD]).equals(expected)
+
+
+    # VALIDATE CORRECT one-hot encoding and correct labeling. 
+    # @pa.dataframe_check
+    # def one_hot_encoding_validation(cls, df: pd.DataFrame) -> bool: 
+    #     return True/False 
+
 
 
 
@@ -46,15 +84,21 @@ def holiday_fetch_realized(years_of_interest:list) -> pd.DataFrame:
 
 
 # TRANSFORMER -----------------------------------------------------------------
-
-def holiday_transformer(data:pd.DataFrame) -> pd.DataFrame: 
+def holiday_transformer(data:pd.DataFrame, interval:Interval) -> pd.DataFrame: 
     trf = data.copy() 
+
+    trf[TIME_FIELD] = pd.DataFrame(trf[TIME_FIELD]) 
     trf = trf.sort_values(by=TIME_FIELD) 
 
-    # one-hot encode per day. 
-    # data must have the requested interval. 
-    # then dates with no holiday should have 0 instead of null. 
-    return trf 
+    # 1-hot encoding
+    trf = pd.get_dummies(trf, columns=['holiday'], dtype=int)
+    trf = trf.set_index(TIME_FIELD).sort_index()
 
-# VALIDATOR -------------------------------------------------------------------
+    # Filling entire interval 
+    dates = pd.date_range(
+        start = pd.Timestamp(interval.lower), 
+        end= pd.Timestamp(interval.upper), 
+        freq='D', 
+    )
+    return trf.reindex(dates, fill_value=0) 
 

@@ -1,6 +1,6 @@
 import pandas as pd 
-import pandera.pandas as pa
-from src.domain.weather import weather_fetch_realized, WeatherSchema
+import pandera.pandas as pa 
+from src.domain.weather import weather_fetch_realized, WeatherSchema 
 
 df = weather_fetch_realized('2026-10-01', '2026-10-05') 
 

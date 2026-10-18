@@ -1,8 +1,9 @@
 import pandas as pd 
-import numpy as np 
 import uuid
 from dataclasses import fields
 from datetime import datetime
+
+import pandera.pandas as pa
 
 from .config import ETLConfig 
 from .context import ETLContext 
@@ -17,17 +18,6 @@ from .errors import (
     LoadingError, 
     ) 
 from .report import ETLReport 
-from .ports import ( 
-    IDataSource, 
-    IRepository, 
-    IDataSourceError, 
-    IRepositoryError, 
-    ) 
-
-
-
-def quarantine_wrap(data:pd.DataFrame) -> pd.DataFrame: 
-    return data 
 
 
 
@@ -51,12 +41,11 @@ class ETLPipeline:
         try:
             # extraction
             ext = self._extraction() 
-            written = self.config.repo.upsert(self.config.raw_table, ext) 
 
             # transformation 
-            trf, quarantined = self._transformation(ext) 
-            self.config.repo.upsert(self.config.quarantine_table, quarantined) # already wrapped 
+            trf = self._transformation(ext) 
 
+            # loading 
             self._loading(trf) 
             return self._make_report(self.config, self.context) 
         
@@ -64,6 +53,7 @@ class ETLPipeline:
             self.context.error = e 
             # log( pipeline error ... ) 
             return self._make_report(self.config, self.context)
+
 
     def _init_context(self, interval:Interval, refresh_raw:bool):
         self.context = ETLContext( 
@@ -81,73 +71,81 @@ class ETLPipeline:
         '''
         # log( pipeline extraction ... ) 
         # find missing time intervals. 
-        table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval 
-        raw_time = self.config.repo.read(table, time_field) # get raw time serie 
-        raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
-        
-        # ! min, max are not enought if there are gaps between min and max. 
-        # ! how to capture all the gaps and make an intervals from them. 
+        try:
+            table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval 
+            raw_time = self.config.repo.read(table, time_field) # get raw time serie 
+            raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
+            
+            # ! min, max are not enought if there are gaps between min and max. 
+            # ! how to capture all the gaps and make an intervals from them. 
 
-        missing_interval = interval - raw_interval 
+            self.context.missing_interval = interval - raw_interval 
+            ext = self.config.fetcher(self.context.missing_interval) 
 
-        ext = self.config.source.fetch(missing_interval) 
-        # log( pipeline extracted n_raw ... ) 
-        return ext
+            # upsert to raw data
+            self.config.repo.upsert(self.config.raw_table, ext) 
+            return ext
+        except:
+            raise ExtractionError()
 
 
 
-    def _transformation(self, raw:pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    def _transformation(self, raw:pd.DataFrame) -> pd.DataFrame:
         '''
         takes raw data 
         pre-validate, transform, post-validate 
         returns transformed validated data and quarantined data 
         '''
         # log( pipeline validation and transformation ... )  
-        transformation = self.config.transformation       
-        pre_validations = self.config.pre_validations 
-        post_validations = self.config.post_validations 
-        schema = self.config.schema 
 
         # pre validation 
-        #prev_valid, pre_quarantined = self._validations(raw, pre_validations) 
-        trf = transformation(raw) if transformation else raw 
-        valid, quarantined  = self._validations(trf, post_validations) 
+        invalids = self._validations(raw, self.config.raw_schema) 
+        self._quarantine(raw.loc[invalids.index]) # if not empty raise exception and block transformation
+
+        try:
+            trf = self.config.transformer(raw, self.context.interval) 
+        except:
+            raise TransformationError('Error in transformation function') 
 
         # post validation 
+        invalids = self._validations(trf, self.config.curated_schema) 
+        self._quarantine(trf.loc[invalids.index]) # if not empty raise exception and block transformation 
+        return trf
 
-        # log( pipeline validated and transformed n_curated, and n_quarantined ... ) 
-        return valid, quarantined 
+
+
+    def _validations(self, data:pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd.DataFrame:
+        try:
+            schema.validate(data, lazy=True)
+            return pd.DataFrame(columns=['index', 'column', 'check', 'error_type'])
+        except pa.errors.SchemaErrors as e:
+            cases:pd.DataFrame = e.failure_cases
+            df = cases[['index', 'column', 'check']].reset_index(drop=True)
+            df['error_type'] = pa.errors.SchemaErrors.__name__
+            return df
 
 
 
-    def _validations(self, data: pd.DataFrame, validations:dict) -> tuple[pd.DataFrame, pd.DataFrame]:
-        '''
-        part with Claude 
-        '''
-        valid_mask = np.ones(len(data), dtype=bool)
-        parts = []
-        for error, validation in validations.items():
-            passed = np.asarray(validation(data), dtype=bool)
-            valid_mask &= passed
-            failed = data[~passed]
-            parts.append(pd.DataFrame({
-                "payload": failed.to_dict("records"),
-                "error": error.__name__,
-            }, index=failed.index))
+    def _quarantine(self, quarantine:pd.DataFrame) -> pd.DataFrame:
+        if not quarantine.empty: 
+            try:
+                self.config.repo.upsert(self.config.quarantine_table, quarantine) # already wrapped 
+            except:
+                raise TransformationError('Quarantine of invalid rows failed') 
+            raise TransformationError('Validation errors, check quarantined rows') 
 
-        quarantined = pd.concat(parts) if parts else pd.DataFrame(columns=["payload", "error"])
-        quarantined["run_id"] = self.context.run_id
-        return data[valid_mask], quarantined
-            
-        
+
 
     def _loading(self, data:pd.DataFrame): 
         '''
         Load(upsert) curated data
         Upsert only affect newly fetch data, not the whole dataset. 
         '''
-        self.config.repo.upsert(self.config.curated_table, data) 
-        # log( pipeline loaded n data to curated ) 
+        try:
+            self.config.repo.upsert(self.config.curated_table, data) 
+            # log( pipeline loaded n data to curated ) 
+        except:
+            raise LoadingError()
 
 
 

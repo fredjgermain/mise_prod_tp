@@ -1,19 +1,25 @@
+import pandas as pd 
 import io 
 import time 
 import requests 
-import pandas as pd 
+from portion import Interval 
 
 from datetime import datetime 
 
 # For schema validation 
-import pandera.pandas as pa
-from pandera.typing import Series
+import pandera.pandas as pa 
+from pandera.typing import Series 
 
-from .utils import normalize_columns
+from .utils import normalize_columns 
+
+
+# TIME FIELDS -----------------------------------------------------------------
+TIME_FIELD = 'date' 
+TIME_DELTA = '1h' 
 
 
 # SCHEMA ----------------------------------------------------------------------
-class TaxiSchema(pa.DataFrameModel): 
+class TaxiRawSchema(pa.DataFrameModel): 
   # date (hourly): should always be unique 
   date: Series[pa.DateTime] = pa.Field(unique=True) 
 
@@ -21,11 +27,36 @@ class TaxiSchema(pa.DataFrameModel):
   Y: Series[int] = pa.Field(ge=0, default=0) # 0+ 
 
 
+  # Dataframe wise validation -----------
+  @pa.dataframe_check
+  def dates_sorted(cls, df: pd.DataFrame) -> bool:
+    return df[TIME_FIELD].is_monotonic_increasing
 
 
 
-TIME_FIELD = 'time'
-TIME_DELTA = '1h'
+class TaxiCuratedSchema(pa.DataFrameModel): 
+  # date (hourly): should always be unique 
+  date: Series[pa.DateTime] = pa.Field(unique=True) 
+
+  # Y:aggregate taxi demand. 
+  Y: Series[int] = pa.Field(ge=0, default=0) # 0+ 
+
+  
+  # Dataframe wise validation -----------
+  @pa.dataframe_check
+  def dates_sorted(cls, df: pd.DataFrame) -> bool:
+    return df[TIME_FIELD].is_monotonic_increasing
+
+  # useable for continuity, output is FIXABLE post-hoc. 
+  @pa.dataframe_check
+  def dates_continuous(cls, df: pd.DataFrame) -> bool:
+    expected = pd.date_range(
+      start=df[TIME_FIELD].min(),
+      end=df[TIME_FIELD].max(),
+      freq="h",
+    )
+    return df[TIME_FIELD].is_unique and pd.DatetimeIndex(df[TIME_FIELD]).equals(expected)
+
 
 
 # FETCHER ---------------------------------------------------------------------
@@ -90,20 +121,21 @@ def taxi_wrangle(df:pd.DataFrame, year:int, month:int) -> pd.DataFrame:
 
 
 # TRANSFORMER -----------------------------------------------------------------
-def taxi_transformer(data:pd.DataFrame) -> pd.DataFrame: 
-  trf = data.copy() 
-  trf = trf.sort_values(by=TIME_FIELD) 
+def taxi_transformer(data: pd.DataFrame, _: Interval) -> pd.DataFrame:
+    trf = data.copy()
+    trf[TIME_FIELD] = pd.to_datetime(trf[TIME_FIELD])
+    trf = trf.sort_values(by=TIME_FIELD).set_index(TIME_FIELD)
 
-  # Duplicates must be captured by validation, 
-  #   do not try to silently remove duplicates 
-  # there should not be any gaps in time 
-  # impute gaps to 0 ... either here or in fetch ?
+    # Fill missing hours between the minimum and maximum timestamps.
+    hours = pd.date_range(
+        start=trf.index.min(),
+        end=trf.index.max(),
+        freq="h",
+    )
 
-  return trf
+    trf = trf.reindex(hours, fill_value=0)
+    trf.index.name = TIME_FIELD
 
+    return trf.reset_index()
 
-  
-
-
-# VALIDATOR -------------------------------------------------------------------
 

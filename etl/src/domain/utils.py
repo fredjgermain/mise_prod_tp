@@ -3,6 +3,10 @@ import pandas as pd
 from pandas.api.types import pandas_dtype
 
 
+import pandas as pd 
+from portion import Interval 
+
+
 class InvalidValueError(Exception):
     pass 
 
@@ -34,7 +38,6 @@ class IncorrectType(TypeMismatch):
 
 class DriftingType(TypeMismatch):
     """Type is compatible (same kind) but not identical."""
-
 
 
 

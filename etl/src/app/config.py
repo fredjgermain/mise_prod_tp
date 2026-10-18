@@ -2,9 +2,11 @@ import pandas as pd
 import pandera.pandas as pa
 
 from dataclasses import dataclass 
-from .ports import IDataSource, IRepository 
+from portion import Interval 
 from typing import Callable 
 
+
+from .ports import IRepository 
 
 
 @dataclass
@@ -18,13 +20,10 @@ class ETLConfig:
     curated_table:str 
     quarantine_table:str 
 
-    source:IDataSource 
     repo:IRepository 
 
-    #pre_validation:Callable[[pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame]] 
-    transformation:Callable[[pd.DataFrame], pd.DataFrame] 
-    #post_validation:Callable[[pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame]] 
-    pre_validations:dict[ Exception, Callable[[pd.DataFrame], list[bool]]] 
-    post_validations:dict[ Exception, Callable[[pd.DataFrame], list[bool]]] 
+    fetcher:Callable[[Interval], pd.DataFrame] 
+    transformer:Callable[[pd.DataFrame, Interval], pd.DataFrame] 
 
-    schema:pa.DataFrameModel 
+    raw_schema:pa.DataFrameModel 
+    curated_schema:pa.DataFrameModel 
