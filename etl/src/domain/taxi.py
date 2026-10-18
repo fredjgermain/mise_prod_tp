@@ -60,6 +60,18 @@ class TaxiCuratedSchema(pa.DataFrameModel):
 
 
 # FETCHER ---------------------------------------------------------------------
+def taxi_fetcher(interval:Interval) -> pd.DataFrame:
+    # limit interval between min 2022-01-01 and today
+    
+    prefix = 'green_tripdata'
+    return pd.concat([
+      taxi_fetch_realized(
+        prefix = prefix, 
+        start=pd.Timestamp(i.lower).strftime("%Y-%m-%d"),
+        end=pd.Timestamp(i.upper).strftime("%Y-%m-%d") 
+      ) for i in interval])
+
+
 def fetch_taxi_data(base_url:str, prefix:str, year:int, month:int, retries:int=2) -> pd.DataFrame: 
     if retries <=0: 
       raise Exception('[FETCHING FAILURE] reties exhausted') 

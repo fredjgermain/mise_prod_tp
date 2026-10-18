@@ -8,6 +8,8 @@ import pandera.pandas as pa
 from pandera.typing import Series
 
 
+
+
 # TIME FIELDS -----------------------------------------------------------------
 TIME_FIELD = 'date' 
 TIME_DELTA = '1D' 
@@ -93,6 +95,15 @@ class WeatherCuratedSchema(pa.DataFrameModel):
 
 
 # FETCHER ---------------------------------------------------------------------
+def weather_fetcher(interval:Interval) -> pd.DataFrame:
+    # limit interval between min 2022-01-01 and today
+    return pd.concat([
+        weather_fetch_realized(
+            start=pd.Timestamp(i.lower).strftime("%Y-%m-%d"),
+            end=pd.Timestamp(i.upper).strftime("%Y-%m-%d") 
+        ) for i in interval])
+
+
 def weather_fetch_realized(start:str=None, end:str=None) -> pd.DataFrame: 
     coords: dict = {"latitude": 40.71, "longitude": -74.01}
 
