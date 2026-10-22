@@ -1,11 +1,13 @@
 import pandas as pd 
 import pandera.pandas as pa 
-import portion as P
-from portion import Interval
+import portion as P 
+from portion import Interval 
 
-from src.domain.weather import weather_fetcher, weather_transformer, WeatherCuratedSchema
-from src.domain.taxi import taxi_fetcher, taxi_transformer, TaxiCuratedSchema
-from src.domain.holiday import holiday_fetcher, holiday_transformer, HolidayCuratedSchema
+from src.domain.weather import weather_fetcher, weather_transformer, WeatherCuratedSchema 
+from src.domain.taxi import taxi_fetcher, taxi_transformer, TaxiCuratedSchema 
+from src.domain.holiday import holiday_fetcher, holiday_transformer, HolidayCuratedSchema 
+from src.app.pipeline import ETLConfig, ETLPipeline 
+from src.infra.repository import Repository, RepositoryError 
 
 a = "2026-04-01"
 b = "2026-08-05"
@@ -14,6 +16,25 @@ interval = P.closed(
     pd.Timestamp(a), 
     pd.Timestamp(b), 
 ) 
+
+engine = None 
+repo = Repository(engine) 
+
+config = ETLConfig( 
+    pipeline_name='weather_pipeline', 
+    time_field='date', 
+    time_delta='1D', 
+    raw_table='raw_weather', 
+    raw_schema=WeatherCuratedSchema, 
+    curated_table='curated_weather', 
+    curated_schema=WeatherCuratedSchema, 
+    quarantine_table='quarantine_weather', 
+    repo=repo, 
+    fetcher=weather_fetcher, 
+    transformer=weather_transformer, 
+    )
+
+etl = ETLPipeline(config) 
 
 
 
@@ -34,41 +55,43 @@ def schema_validation(data: pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd
         return df
 
 
-
 # ETL WEATHER -------------
-# raw = weather_fetcher(interval) 
-# print(raw)
+def sim_weather_etl_pipeline():
+    raw = weather_fetcher(interval) 
+    print(raw)
 
-# trf = weather_transformer(raw, interval)
-# print(trf)
+    trf = weather_transformer(raw, interval)
+    print(trf)
 
-# invalid = schema_validation(trf, WeatherCuratedSchema)
-# print(invalid)
+    invalid = schema_validation(trf, WeatherCuratedSchema)
+    print(invalid)
 
 
 # ETL HOLIDAY --------------
-# raw = holiday_fetcher(interval)
-# print(raw)
+def sim_holiday_etl_pipeline():
+    raw = holiday_fetcher(interval)
+    print(raw)
 
-# trf = holiday_transformer(raw, interval)
-# print(trf)
+    trf = holiday_transformer(raw, interval)
+    print(trf)
 
-# invalid = schema_validation(trf, HolidayCuratedSchema) 
-# print(invalid) 
+    invalid = schema_validation(trf, HolidayCuratedSchema) 
+    print(invalid) 
 
 
 # ETL TAXI ------------------
-raw = taxi_fetcher(interval) 
-print(raw) 
+def sim_taxi_etl_pipeline():
+    raw = taxi_fetcher(interval) 
+    print(raw) 
 
-trf = taxi_transformer(raw, interval) 
-print(trf)
+    trf = taxi_transformer(raw, interval) 
+    print(trf)
 
+    invalid = schema_validation(raw, TaxiCuratedSchema) 
+    print(invalid) # SOME DISCONTINUOUS VALUES EXPECTED HERE 
+    invalid = schema_validation(trf, TaxiCuratedSchema) 
+    print(invalid)
 
-invalid = schema_validation(raw, TaxiCuratedSchema) 
-print(invalid) # SOME DISCONTINUOUS VALUES EXPECTED HERE 
-invalid = schema_validation(trf, TaxiCuratedSchema) 
-print(invalid)
 
 
 
