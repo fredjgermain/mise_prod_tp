@@ -17,24 +17,24 @@ interval = P.closed(
     pd.Timestamp(b), 
 ) 
 
-engine = None 
-repo = Repository(engine) 
+# engine = None 
+# repo = Repository(engine) 
 
-config = ETLConfig( 
-    pipeline_name='weather_pipeline', 
-    time_field='date', 
-    time_delta='1D', 
-    raw_table='raw_weather', 
-    raw_schema=WeatherCuratedSchema, 
-    curated_table='curated_weather', 
-    curated_schema=WeatherCuratedSchema, 
-    quarantine_table='quarantine_weather', 
-    repo=repo, 
-    fetcher=weather_fetcher, 
-    transformer=weather_transformer, 
-    )
+# config = ETLConfig( 
+#     pipeline_name='weather_pipeline', 
+#     time_field='date', 
+#     time_delta='1D', 
+#     raw_table='raw_weather', 
+#     raw_schema=WeatherCuratedSchema, 
+#     curated_table='curated_weather', 
+#     curated_schema=WeatherCuratedSchema, 
+#     quarantine_table='quarantine_weather', 
+#     repo=repo, 
+#     fetcher=weather_fetcher, 
+#     transformer=weather_transformer, 
+#     )
 
-etl = ETLPipeline(config) 
+# etl = ETLPipeline(config) 
 
 
 
@@ -92,7 +92,7 @@ def sim_taxi_etl_pipeline():
     invalid = schema_validation(trf, TaxiCuratedSchema) 
     print(invalid)
 
-
+sim_weather_etl_pipeline()
 
 
 # print(df.shape)

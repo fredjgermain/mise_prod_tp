@@ -16,7 +16,6 @@ class ETLReport:
     n_curated:int 
     n_quarantined:int 
 
-    error:Exception | None = None 
 
     pipeline_name:str 
     
@@ -28,3 +27,5 @@ class ETLReport:
     quarantine_table:str 
 
     schema:dict 
+    
+    error:Exception | None = None 
