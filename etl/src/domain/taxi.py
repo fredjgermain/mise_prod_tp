@@ -17,6 +17,10 @@ from .utils import normalize_columns
 TIME_FIELD = 'date' 
 TIME_DELTA = '1h' 
 
+RAW_TABLE = 'raw_taxi' 
+CURATED_TABLE = 'curated_taxi' 
+PIPELINE_NAME = 'taxi_pipeline' 
+
 
 # SCHEMA ----------------------------------------------------------------------
 class TaxiRawSchema(pa.DataFrameModel): 

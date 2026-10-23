@@ -14,6 +14,10 @@ from pandera.typing import Series
 TIME_FIELD = 'date' 
 TIME_DELTA = '1D' 
 
+RAW_TABLE = 'raw_holiday' 
+CURATED_TABLE = 'curated_holiday' 
+PIPELINE_NAME = 'holiday_pipeline' 
+
 
 # SCHEMA ----------------------------------------------------------------------
 class HolidayRawSchema(pa.DataFrameModel): 
