@@ -4,6 +4,7 @@ from datetime import date, datetime
 from numbers import Integral, Real
 
 from ..app.ports import IRepository, IRepositoryError, Filter
+import pandera.pandas as pa 
 
 from sqlalchemy import (Boolean, Column, Date, DateTime, Float, Integer, MetaData, String, Table,
                         create_engine, delete, insert, inspect, select, update)
@@ -24,6 +25,9 @@ def _sql_type(value):
     if isinstance(value, datetime): return DateTime
     if isinstance(value, date): return Date
     return String
+
+
+_SQL_TYPES = {"bool": Boolean, "int64": Integer, "float64": Float, "datetime64[ns]": DateTime}
 
 
 
@@ -62,6 +66,16 @@ class LocalRepository(IRepository):
     # Public methods ------------------------------------------
     def has_table(self, table):
         return inspect(self.engine).has_table(table) 
+
+    def create_table(self, table: str, schema: type[pa.DataFrameModel], primary_key: list[str]) -> None:
+        '''Create a table from a schema'''
+        if self.has_table(table):
+            return
+        columns = [
+            Column(name, _SQL_TYPES.get(str(col.dtype), String), primary_key=name in primary_key)
+            for name, col in schema.to_schema().columns.items()
+        ]
+        Table(table, self.meta, *columns).create(self.engine)
 
     def create(self, table: str, data: list[dict]) -> list[dict]:
         if not data:

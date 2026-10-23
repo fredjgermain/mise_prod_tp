@@ -2,18 +2,24 @@ import pandas as pd
 import pandera.pandas as pa 
 import portion as P 
 from portion import Interval 
-from pathlib import Path
+from pathlib import Path 
 
 from sqlalchemy import column as c 
 from datetime import datetime 
 import sqlite3, pandas as pd 
 
-from src.domain.weather import weather_fetcher, weather_transformer, WeatherCuratedSchema 
-from src.domain.taxi import taxi_fetcher, taxi_transformer, TaxiCuratedSchema 
-from src.domain.holiday import holiday_fetcher, holiday_transformer, HolidayCuratedSchema 
-from src.app.pipeline import ETLConfig, ETLPipeline, to_records
+import src.domain.weather as weather
+#from src.domain.taxi import taxi_fetcher, taxi_transformer, TaxiCuratedSchema 
+#from src.domain.holiday import holiday_fetcher, holiday_transformer, HolidayCuratedSchema 
+from src.app.pipeline import ETLConfig, ETLPipeline, to_records 
 #from src.infra.repository import Repository, RepositoryError 
 from src.infra.local_repository import LocalRepository 
+
+
+
+QUARANTINED = 'quarantined' 
+
+
 
 
 a = "2026-04-01"
@@ -29,21 +35,29 @@ TABLE = "raw_weather"
 
 # 0. fresh start, so the counts below are deterministic
 DB_PATH.unlink(missing_ok=True)
-repo = LocalRepository(str(DB_PATH), primary_keys={TABLE: ["date"]})
+repo = LocalRepository(str(DB_PATH), 
+    primary_keys={
+        weather.RAW_TABLE: [weather.TIME_FIELD], 
+        weather.CURATED_TABLE: [weather.TIME_FIELD], 
+
+        'quarantined': 'run_id', 
+        # taxi 
+        # holiday 
+    }) 
 
 
 config = ETLConfig( 
-    pipeline_name='weather_pipeline', 
-    time_field='date', 
-    time_delta='1D', 
-    raw_table='raw_weather', 
-    raw_schema=WeatherCuratedSchema, 
-    curated_table='curated_weather', 
-    curated_schema=WeatherCuratedSchema, 
+    pipeline_name=weather.PIPELINE_NAME, 
+    time_field=weather.TIME_FIELD, 
+    time_delta=weather.TIME_DELTA, 
+    raw_table=weather.RAW_TABLE, 
+    raw_schema=weather.WeatherRawSchema, 
+    curated_table=weather.CURATED_TABLE, 
+    curated_schema=weather.WeatherCuratedSchema, 
     quarantine_table='quarantine_weather', 
     repo=repo, 
-    fetcher=weather_fetcher, 
-    transformer=weather_transformer, 
+    fetcher=weather.weather_fetcher, 
+    transformer=weather.weather_transformer, 
     )
 
 etl = ETLPipeline(config) 
@@ -52,15 +66,13 @@ etl = ETLPipeline(config)
 etl._init_context(interval, False) 
 ext = etl._extraction() 
 
-print(ext)
+trf = etl._transformation(ext) 
 
+etl._loading(trf) 
 
-with sqlite3.connect("data/local.db") as conn:
-    #print(pd.read_sql("SELECT name FROM sqlite_master WHERE type='table'", conn))
-    df = pd.read_sql("SELECT * FROM raw_weather", conn, parse_dates=["date"])
-#print(df)
+etl.config.repo.upsert(etl.config.curated_table, to_records(trf)) 
 
-
+print(trf) 
 
 
 

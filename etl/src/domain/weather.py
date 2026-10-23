@@ -14,6 +14,11 @@ from pandera.typing import Series
 TIME_FIELD = 'date' 
 TIME_DELTA = '1D' 
 
+RAW_TABLE = 'raw_weather' 
+CURATED_TABLE = 'curated_weather' 
+PIPELINE_NAME = 'weather_pipeline' 
+
+
 
 # SCHEMA ----------------------------------------------------------------------
 
@@ -180,3 +185,8 @@ def weather_transformer(data:pd.DataFrame, _:Interval) -> pd.DataFrame:
     trf.index.name = TIME_FIELD
 
     return trf.reset_index()
+
+
+
+
+    
