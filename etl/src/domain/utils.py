@@ -98,3 +98,4 @@ def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
       .str.replace(r"\s+", "_", regex=True)  # replace whitespace with "_"
     )
     return df
+

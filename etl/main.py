@@ -2,12 +2,19 @@ import pandas as pd
 import pandera.pandas as pa 
 import portion as P 
 from portion import Interval 
+from pathlib import Path
+
+from sqlalchemy import column as c 
+from datetime import datetime 
+import sqlite3, pandas as pd 
 
 from src.domain.weather import weather_fetcher, weather_transformer, WeatherCuratedSchema 
 from src.domain.taxi import taxi_fetcher, taxi_transformer, TaxiCuratedSchema 
 from src.domain.holiday import holiday_fetcher, holiday_transformer, HolidayCuratedSchema 
-from src.app.pipeline import ETLConfig, ETLPipeline 
-from src.infra.repository import Repository, RepositoryError 
+from src.app.pipeline import ETLConfig, ETLPipeline, to_records
+#from src.infra.repository import Repository, RepositoryError 
+from src.infra.local_repository import LocalRepository 
+
 
 a = "2026-04-01"
 b = "2026-08-05"
@@ -17,82 +24,135 @@ interval = P.closed(
     pd.Timestamp(b), 
 ) 
 
-# engine = None 
-# repo = Repository(engine) 
+DB_PATH = Path(__file__).parent.parent / "data" / "local.db"   # tp/data/local.db
+TABLE = "raw_weather"
 
-# config = ETLConfig( 
-#     pipeline_name='weather_pipeline', 
-#     time_field='date', 
-#     time_delta='1D', 
-#     raw_table='raw_weather', 
-#     raw_schema=WeatherCuratedSchema, 
-#     curated_table='curated_weather', 
-#     curated_schema=WeatherCuratedSchema, 
-#     quarantine_table='quarantine_weather', 
-#     repo=repo, 
-#     fetcher=weather_fetcher, 
-#     transformer=weather_transformer, 
-#     )
-
-# etl = ETLPipeline(config) 
+# 0. fresh start, so the counts below are deterministic
+DB_PATH.unlink(missing_ok=True)
+repo = LocalRepository(str(DB_PATH), primary_keys={TABLE: ["date"]})
 
 
+config = ETLConfig( 
+    pipeline_name='weather_pipeline', 
+    time_field='date', 
+    time_delta='1D', 
+    raw_table='raw_weather', 
+    raw_schema=WeatherCuratedSchema, 
+    curated_table='curated_weather', 
+    curated_schema=WeatherCuratedSchema, 
+    quarantine_table='quarantine_weather', 
+    repo=repo, 
+    fetcher=weather_fetcher, 
+    transformer=weather_transformer, 
+    )
 
-def schema_validation(data: pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd.DataFrame: # [index, errors]
-    '''
-    partly with Claude 
+etl = ETLPipeline(config) 
+
+#etl.run(interval) 
+etl._init_context(interval, False) 
+ext = etl._extraction() 
+
+print(ext)
+
+
+with sqlite3.connect("data/local.db") as conn:
+    #print(pd.read_sql("SELECT name FROM sqlite_master WHERE type='table'", conn))
+    df = pd.read_sql("SELECT * FROM raw_weather", conn, parse_dates=["date"])
+#print(df)
+
+
+
+
+
+# table, time_field, interval = etl.config.raw_table, etl.config.time_field, etl.context.interval 
+
+# # extraction 
+# if etl.config.repo.has_table(TABLE): 
+#     raw_time = pd.DataFrame(etl.config.repo.read(TABLE, columns=["date"]))['date'] 
+#     raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
+# else: 
+#     raw_interval = interval 
+
+# # ! min, max are not enought if there are gaps between min and max. 
+# # ! how to capture all the gaps and make an intervals from them. 
+# missing_interval = interval - raw_interval 
+# print(missing_interval) 
+
+
+# ext = etl.config.fetcher(interval) 
+# etl.config.repo.upsert(etl.config.raw_table, to_records(ext)) 
+
+
+
+
+
+# def schema_validation(data: pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd.DataFrame: # [index, errors]
+#     '''
+#     partly with Claude 
 
     
-    '''
-    try:
-        schema.validate(data, lazy=True)
-        return pd.DataFrame(columns=["error"])
-    except pa.errors.SchemaErrors as e:
-        cases:pd.DataFrame = e.failure_cases
-        df = cases[['index', 'column', 'check']].reset_index(drop=True)
-        df['error_type'] = pa.errors.SchemaErrors.__name__
-        #df = df.set_index("index")
-        return df
+#     '''
+#     try:
+#         schema.validate(data, lazy=True)
+#         return pd.DataFrame(columns=["error"])
+#     except pa.errors.SchemaErrors as e:
+#         cases:pd.DataFrame = e.failure_cases
+#         df = cases[['index', 'column', 'check']].reset_index(drop=True)
+#         df['error_type'] = pa.errors.SchemaErrors.__name__
+#         #df = df.set_index("index")
+#         return df
 
 
-# ETL WEATHER -------------
-def sim_weather_etl_pipeline():
-    raw = weather_fetcher(interval) 
-    print(raw)
-
-    trf = weather_transformer(raw, interval)
-    print(trf)
-
-    invalid = schema_validation(trf, WeatherCuratedSchema)
-    print(invalid)
 
 
-# ETL HOLIDAY --------------
-def sim_holiday_etl_pipeline():
-    raw = holiday_fetcher(interval)
-    print(raw)
-
-    trf = holiday_transformer(raw, interval)
-    print(trf)
-
-    invalid = schema_validation(trf, HolidayCuratedSchema) 
-    print(invalid) 
 
 
-# ETL TAXI ------------------
-def sim_taxi_etl_pipeline():
-    raw = taxi_fetcher(interval) 
-    print(raw) 
 
-    trf = taxi_transformer(raw, interval) 
-    print(trf)
 
-    invalid = schema_validation(raw, TaxiCuratedSchema) 
-    print(invalid) # SOME DISCONTINUOUS VALUES EXPECTED HERE 
-    invalid = schema_validation(trf, TaxiCuratedSchema) 
-    print(invalid)
 
-sim_weather_etl_pipeline()
+
+# # ETL WEATHER -------------
+# def sim_weather_etl_pipeline(): 
+#     raw = weather_fetcher(interval) 
+#     repo.upsert(TABLE, to_records(raw)) 
+
+#     trf = weather_transformer(raw, interval) 
+#     print(trf) 
+
+#     invalid = schema_validation(trf, WeatherCuratedSchema) 
+#     print(invalid) 
+
+
+# # ETL HOLIDAY --------------
+# def sim_holiday_etl_pipeline():
+#     raw = holiday_fetcher(interval)
+#     print(raw)
+
+#     trf = holiday_transformer(raw, interval)
+#     print(trf)
+
+#     invalid = schema_validation(trf, HolidayCuratedSchema) 
+#     print(invalid) 
+
+
+# # ETL TAXI ------------------
+# def sim_taxi_etl_pipeline():
+#     raw = taxi_fetcher(interval) 
+#     print(raw) 
+
+#     trf = taxi_transformer(raw, interval) 
+#     print(trf)
+
+#     invalid = schema_validation(raw, TaxiCuratedSchema) 
+#     print(invalid) # SOME DISCONTINUOUS VALUES EXPECTED HERE 
+#     invalid = schema_validation(trf, TaxiCuratedSchema) 
+#     print(invalid)
+
+# sim_weather_etl_pipeline()
+
+
+
+# --------------------------------------------------------------
 
 
 # print(df.shape)

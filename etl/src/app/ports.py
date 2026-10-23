@@ -8,10 +8,13 @@ class IRepositoryError(Exception):
 
 class IRepository:
 
+    def has_table(table:str) -> bool: 
+        pass 
+
     def create(table:str, data:list[dict]) -> list[dict]:
         pass 
 
-    def read(table:str, filter:Filter|None = None) -> list[dict]:
+    def read(self, table: str, filter: Filter | None = None, columns: list[str] | None = None) -> list[dict]:
         pass 
 
     def update(table:str, filter:Filter, data:list[dict]) -> list[dict]:

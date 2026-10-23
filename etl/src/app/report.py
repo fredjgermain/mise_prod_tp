@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime 
-import portion as P
 from portion import Interval
+import pandera.pandas as pa
 
 
 @dataclass
@@ -26,6 +26,7 @@ class ETLReport:
     curated_table:str 
     quarantine_table:str 
 
-    schema:dict 
+    raw_schema:pa.DataFrameModel 
+    curated_schema:pa.DataFrameModel 
     
     error:Exception | None = None 

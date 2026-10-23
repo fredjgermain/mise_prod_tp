@@ -60,15 +60,23 @@ class LocalRepository(IRepository):
 
 
     # Public methods ------------------------------------------
+    def has_table(self, table):
+        return inspect(self.engine).has_table(table) 
+
     def create(self, table: str, data: list[dict]) -> list[dict]:
         if not data:
             return []
         t = self._table(table, data)
         return self._run(insert(t).returning(t), data)
 
-    def read(self, table: str, filter: Filter | None = None) -> list[dict]:
-        stmt = select(self._table(table))
+    def read(self, table: str, filter: Filter | None = None, columns: list[str] | None = None) -> list[dict]:
+        t = self._table(table)
+        stmt = select(*(t.c[k] for k in columns)) if columns else select(t)
         return self._run(stmt if filter is None else stmt.where(filter))
+
+    # def read(self, table: str, filter: Filter | None = None) -> list[dict]:
+    #     stmt = select(self._table(table))
+    #     return self._run(stmt if filter is None else stmt.where(filter))
 
     def update(self, table: str, filter: Filter, data: dict) -> list[dict]:
         t = self._table(table)

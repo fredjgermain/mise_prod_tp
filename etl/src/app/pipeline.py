@@ -21,6 +21,16 @@ from .report import ETLReport
 
 
 
+def to_records(df: pd.DataFrame) -> list[dict]:
+    '''
+    Converts dataframe to list[dict], compatible with repository. 
+    Converts nan to None for compatibility with sql. 
+    '''
+    # object dtype so pandas keeps None instead of turning it back into nan/NaT
+    return df.astype(object).where(df.notna(), None).to_dict("records")
+
+
+
 class ETLPipeline:
     def __init__(self, config:ETLConfig):
         self.config = config 
@@ -59,8 +69,7 @@ class ETLPipeline:
         self.context = ETLContext( 
                 run_id=str(uuid.uuid4()), 
                 start_time=datetime.now(), 
-                interval=interval, 
-                refresh_raw=refresh_raw) 
+                interval=interval) 
 
 
 
@@ -73,17 +82,19 @@ class ETLPipeline:
         # find missing time intervals. 
         try:
             table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval 
-            raw_time = self.config.repo.read(table, time_field) # get raw time serie 
-            raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
-            
+            #raw_time = self.config.repo.read(table, time_field) # get raw time serie 
+            if self.config.repo.has_table(table): 
+                raw_time = pd.DataFrame(self.config.repo.read(table, columns=[time_field]))[time_field] 
+                raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
+            else: 
+                raw_interval = interval 
+
             # ! min, max are not enought if there are gaps between min and max. 
             # ! how to capture all the gaps and make an intervals from them. 
-
             self.context.missing_interval = interval - raw_interval 
-            ext = self.config.fetcher(self.context.missing_interval) 
 
-            # upsert to raw data
-            self.config.repo.upsert(self.config.raw_table, ext) 
+            ext = self.config.fetcher(interval) 
+            self.config.repo.upsert(self.config.raw_table, to_records(ext)) 
             return ext
         except:
             raise ExtractionError()
@@ -129,7 +140,7 @@ class ETLPipeline:
     def _quarantine(self, quarantine:pd.DataFrame) -> pd.DataFrame:
         if not quarantine.empty: 
             try:
-                self.config.repo.upsert(self.config.quarantine_table, quarantine) # already wrapped 
+                self.config.repo.upsert(self.config.quarantine_table, to_records(quarantine)) # already wrapped 
             except:
                 raise TransformationError('Quarantine of invalid rows failed') 
             raise TransformationError('Validation errors, check quarantined rows') 
@@ -142,14 +153,14 @@ class ETLPipeline:
         Upsert only affect newly fetch data, not the whole dataset. 
         '''
         try:
-            self.config.repo.upsert(self.config.curated_table, data) 
+            self.config.repo.upsert(self.config.curated_table, to_records(data)) 
             # log( pipeline loaded n data to curated ) 
         except:
             raise LoadingError()
 
 
 
-    def _make_report(config:ETLConfig, context:ETLContext) -> ETLReport:
+    def _make_report(self, config:ETLConfig, context:ETLContext) -> ETLReport:
         
         # destructure config and context into an ETLReport
         names = {f.name for f in fields(ETLReport)}

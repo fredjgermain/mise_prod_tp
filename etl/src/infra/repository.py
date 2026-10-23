@@ -3,7 +3,7 @@
 from ..app.ports import IRepository, IRepositoryError, Filter
 
 from sqlalchemy import (Engine, MetaData, Table,
-                        delete, insert, select, update)
+                        delete, insert, select, update, inspect)
 from sqlalchemy.dialects.postgresql import insert as upsert_insert  # or .postgresql or .sqlite
 
 
@@ -28,6 +28,9 @@ class Repository(IRepository):
 
 
     # Public methods ------------------------------------------
+    def has_table(self, table):
+        return inspect(self.engine).has_table(table) 
+
     def create(self, table: str, data: list[dict]) -> list[dict]:
         if not data:
             return []
