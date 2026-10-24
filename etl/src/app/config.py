@@ -18,7 +18,9 @@ class ETLConfig:
 
     raw_table:str 
     curated_table:str 
+    
     quarantine_table:str 
+    report_table:str 
 
     repo:IRepository 
 

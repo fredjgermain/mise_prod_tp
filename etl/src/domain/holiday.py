@@ -37,8 +37,8 @@ class HolidayCuratedSchema(pa.DataFrameModel):
     # date (daily): should always be unique 
     date: Series[pa.DateTime] = pa.Field(unique=True) 
 
-    # # holiday name one-hot encoding 
-    # holiday: Series[str] 
+    # holiday name 
+    holiday: Series[str] 
 
     # Dataframe wise validation -----------
     @pa.dataframe_check
@@ -72,11 +72,16 @@ def clean_string(text:str):
     text = text.strip('_')
     return text
 
-def holiday_fetcher(interval: Interval) -> pd.DataFrame: 
-    # limit interval between min 2022-01-01 and today 
 
-    years = list(range(pd.Timestamp(interval.lower).year, pd.Timestamp(interval.upper).year+1) ) 
-    return holiday_fetch_realized(years)
+def holiday_fetcher(interval: Interval) -> pd.DataFrame:
+    if interval.empty:
+        return pd.DataFrame({'date': pd.Series(dtype='datetime64[ns]'), 'holiday': pd.Series(dtype=str)})
+
+    years = list(range(pd.Timestamp(interval.lower).year, pd.Timestamp(interval.upper).year + 1))
+    df = holiday_fetch_realized(years)
+
+    in_interval = df['date'].apply(lambda d: d in interval)
+    return df[in_interval].reset_index(drop=True)
 
 
 def holiday_fetch_realized(years_of_interest:list) -> pd.DataFrame: 
@@ -99,19 +104,39 @@ def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
     trf = data.copy()
     trf = trf.sort_values(by=TIME_FIELD)
 
-    # One-hot encoding
-    trf = pd.get_dummies(trf, columns=['holiday'], dtype=int)
-    trf = trf.set_index(TIME_FIELD).sort_index()
-
     # Fill the entire interval with daily timestamps
     dates = pd.date_range(
         start=pd.Timestamp(interval.lower),
         end=pd.Timestamp(interval.upper),
         freq='D',
     )
-    trf = trf.reindex(dates, fill_value=0)
-    trf.index.name = TIME_FIELD
+
+    trf = trf.reindex(dates, fill_value='')
+    trf[TIME_FIELD] = dates
 
     # Restore sequential integer index and preserve date column
-    return trf.reset_index()
+    return trf.reset_index(drop=True)
+
+
+# !! with one-hot encoding ... to be moved in feature engineering instead. 
+# def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
+
+#     trf = data.copy()
+#     trf = trf.sort_values(by=TIME_FIELD)
+
+#     # One-hot encoding
+#     trf = pd.get_dummies(trf, columns=['holiday'], dtype=int)
+#     trf = trf.set_index(TIME_FIELD).sort_index()
+
+#     # Fill the entire interval with daily timestamps
+#     dates = pd.date_range(
+#         start=pd.Timestamp(interval.lower),
+#         end=pd.Timestamp(interval.upper),
+#         freq='D',
+#     )
+#     trf = trf.reindex(dates, fill_value=0)
+#     trf.index.name = TIME_FIELD
+
+#     # Restore sequential integer index and preserve date column
+#     return trf.reset_index()
 

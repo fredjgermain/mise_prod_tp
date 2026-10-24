@@ -1,5 +1,7 @@
 import pandas as pd 
 import uuid
+import json
+
 from dataclasses import fields
 from datetime import datetime
 
@@ -31,6 +33,28 @@ def to_records(df: pd.DataFrame) -> list[dict]:
 
 
 
+
+def to_quarantine(data: pd.DataFrame, invalids: pd.DataFrame, run_id: str) -> pd.DataFrame:
+    '''
+    Reshape validation failures into QuarantineSchema: one record per invalid row.
+    Errors on the same row are joined; frame-wide errors (no row index) get an empty payload.
+    '''
+    records = dict(zip(data.index, to_records(data)))      # index label -> row as dict (nan -> None)
+
+    errors = (invalids['column'].astype(str) + ': ' + invalids['check'].astype(str))
+    errors = errors.groupby(invalids['index'], dropna=False).agg('; '.join)
+
+    return pd.DataFrame(
+        [{
+            'qid': str(uuid.uuid4()),
+            'run_id': run_id,
+            'payload': json.dumps(records.get(idx, {}), default=str),
+            'error': error,
+        } for idx, error in errors.items()],
+        columns=['qid', 'run_id', 'payload', 'error'],
+    )
+
+
 class ETLPipeline:
     def __init__(self, config:ETLConfig):
         self.config = config 
@@ -47,25 +71,30 @@ class ETLPipeline:
         # init context 
         self._init_context(interval, refresh_raw) 
 
-        # log( pipeline start ... ) 
+        print(f"[Running - {self.config.pipeline_name}]") 
         try:
             # extraction
             ext = self._extraction() 
+            print(f"[Extraction - {ext.shape}, target table {self.config.raw_table}]") 
 
             # transformation 
             trf = self._transformation(ext) 
+            print(f"[Transformation - {trf.shape}]") 
 
             # loading 
+            print(f"[Loading - target table {self.config.curated_table}]") 
             self._loading(trf) 
+            print(f"[Complete]") 
             return self._make_report(self.config, self.context) 
         
         except ETLError as e: # 
             self.context.error = e 
+            print(f"[ETL error] {e}") 
             # log( pipeline error ... ) 
             return self._make_report(self.config, self.context)
 
 
-    def _init_context(self, interval:Interval, refresh_raw:bool):
+    def _init_context(self, interval:Interval, refresh_raw:bool=False):
         self.context = ETLContext( 
                 run_id=str(uuid.uuid4()), 
                 start_time=datetime.now(), 
@@ -81,14 +110,14 @@ class ETLPipeline:
         # log( pipeline extraction ... ) 
         # find missing time intervals. 
         try:
-            table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval 
-            #raw_time = self.config.repo.read(table, time_field) # get raw time serie 
-            if self.config.repo.has_table(table): 
-                raw_time = pd.DataFrame(self.config.repo.read(table, columns=[time_field]))[time_field] 
-                raw_interval = P.closed(min(raw_time), max(raw_time)) # create raw time interval 
-            else: 
-                raw_interval = interval 
-
+            table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval
+            rows = self.config.repo.read(table, columns=[time_field]) if self.config.repo.has_table(table) else []
+            if rows:
+                raw_time = [r[time_field] for r in rows]
+                raw_interval = P.closed(min(raw_time), max(raw_time))
+            else:
+                raw_interval = P.empty()     # no raw data yet
+            
             # ! min, max are not enought if there are gaps between min and max. 
             # ! how to capture all the gaps and make an intervals from them. 
             self.context.missing_interval = interval - raw_interval 
@@ -96,8 +125,8 @@ class ETLPipeline:
             ext = self.config.fetcher(interval) 
             self.config.repo.upsert(self.config.raw_table, to_records(ext)) 
             return ext
-        except:
-            raise ExtractionError()
+        except Exception as e: 
+            raise ExtractionError(table=table, interval=interval) from e 
 
 
 
@@ -110,13 +139,15 @@ class ETLPipeline:
         # log( pipeline validation and transformation ... )  
 
         # pre validation 
-        invalids = self._validations(raw, self.config.raw_schema) 
-        self._quarantine(raw.loc[invalids.index]) # if not empty raise exception and block transformation
+        # invalids = self._validations(raw, self.config.raw_schema) 
+        # self._quarantine(raw.loc[invalids.index]) # if not empty raise exception and block transformation
+        invalids = self._validations(raw, self.config.raw_schema)
+        self._quarantine(to_quarantine(raw, invalids, self.context.run_id))
 
         try:
             trf = self.config.transformer(raw, self.context.interval) 
-        except:
-            raise TransformationError('Error in transformation function') 
+        except Exception as e:
+            raise TransformationError('Error in transformation function') from e 
 
         # post validation 
         invalids = self._validations(trf, self.config.curated_schema) 
@@ -139,11 +170,12 @@ class ETLPipeline:
 
     def _quarantine(self, quarantine:pd.DataFrame) -> pd.DataFrame:
         if not quarantine.empty: 
+            table = self.config.quarantine_table
             try:
                 self.config.repo.upsert(self.config.quarantine_table, to_records(quarantine)) # already wrapped 
-            except:
-                raise TransformationError('Quarantine of invalid rows failed') 
-            raise TransformationError('Validation errors, check quarantined rows') 
+            except Exception as e:
+                raise TransformationError('Quarantine of invalid rows failed', table=table) from e 
+            raise TransformationError('Validation errors, check quarantined rows', table=table, n_rows=len(quarantine)) 
 
 
 
@@ -152,12 +184,12 @@ class ETLPipeline:
         Load(upsert) curated data
         Upsert only affect newly fetch data, not the whole dataset. 
         '''
+        table = self.config.curated_table
         try:
-            self.config.repo.upsert(self.config.curated_table, to_records(data)) 
+            self.config.repo.upsert(table, to_records(data)) 
             # log( pipeline loaded n data to curated ) 
-        except:
-            raise LoadingError()
-
+        except Exception as e:
+            raise LoadingError(table=table, n_rows=len(data)) from e 
 
 
     def _make_report(self, config:ETLConfig, context:ETLContext) -> ETLReport:
@@ -167,6 +199,28 @@ class ETLPipeline:
         return ETLReport(
             **{k:v for k,v in (vars(config) | vars(context)).items() if k in names}
         )
+    
+
+    def _report_record(self, report: ETLReport) -> dict:
+        '''Flatten an ETLReport into one ETLReportSchema row.'''
+        row = dict(vars(report))
+        e = row.pop('error')
+        return row | {
+            'interval': P.to_string(report.interval, conv=lambda t: pd.Timestamp(t).isoformat()),
+            'raw_schema': report.raw_schema.__name__,
+            'curated_schema': report.curated_schema.__name__,
+            'status': 'failed' if e else 'success',
+            'error_type': type(e).__name__ if e else None,
+            'error': str(e) if e else None,
+        }
+
+
+    def _save_report(self, report: ETLReport) -> None:
+        try:
+            #self.config.repo.create_table(REPORT_TABLE, ETLReportSchema, [REPORT_PK])
+            self.config.repo.upsert(self.config.report_table, [self._report_record(report)])
+        except Exception as e:
+            print(f"[Report] could not save report {report.run_id}: {e}")   # never hide the run's own error
 
     # # replace this methods with a field selection over config.to_dict and context and concatenate them selectively? 
     # def _make_report(config:ETLConfig, context:ETLContext) -> ETLReport:
