@@ -17,6 +17,7 @@ import src.app.report as report
 #from src.domain.taxi import taxi_fetcher, taxi_transformer, TaxiCuratedSchema 
 #from src.domain.holiday import holiday_fetcher, holiday_transformer, HolidayCuratedSchema 
 from src.app.pipeline import ETLConfig, ETLPipeline, to_records, to_quarantine 
+from src.app.errors import ETLError
 
 #from src.infra.repository import Repository, RepositoryError 
 from src.infra.local_repository import LocalRepository 
@@ -118,17 +119,35 @@ holiday_config = ETLConfig(
 )
 
 etl = ETLPipeline(weather_config) 
-etl._init_context(interval) 
-raw = etl._extraction() 
+etl._init_context(interval, False) 
 
-raw.loc[0, 'snow'] = -10 
-print(raw) 
-
+print(f"[Running - {etl.config.pipeline_name}]") 
 try:
-    etl._transformation(raw) 
-except Exception as e:
-    print(e)
+    # extraction
+    ext = etl._extraction() 
 
+    # introduce invalid data point 
+    ext.loc[0, 'snow'] = -10
+
+    print(f"[Extraction - {ext.shape}, target table {etl.config.raw_table}]") 
+
+    # transformation 
+    trf = etl._transformation(ext) 
+    print(f"[Transformation - {trf.shape}]") 
+
+    # loading 
+    print(f"[Loading - target table {etl.config.curated_table}]") 
+    etl._loading(trf) 
+    print(f"[Complete]") 
+
+except ETLError as e: # 
+    etl.context.error = e 
+    print(f"[ETL error] {e}") 
+    # log( pipeline error ... ) 
+
+rep = etl._make_report(etl.config, etl.context) 
+etl._save_report(rep) 
+#print(rep)
 
 
 

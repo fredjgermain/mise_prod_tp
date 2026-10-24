@@ -85,13 +85,15 @@ class ETLPipeline:
             print(f"[Loading - target table {self.config.curated_table}]") 
             self._loading(trf) 
             print(f"[Complete]") 
-            return self._make_report(self.config, self.context) 
         
         except ETLError as e: # 
             self.context.error = e 
             print(f"[ETL error] {e}") 
             # log( pipeline error ... ) 
-            return self._make_report(self.config, self.context)
+    
+        report = self._make_report(self.config, self.context) 
+        self._save_report(report) 
+        return report 
 
 
     def _init_context(self, interval:Interval, refresh_raw:bool=False):
