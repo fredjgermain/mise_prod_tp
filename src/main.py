@@ -8,19 +8,14 @@ from sqlalchemy import column as c
 from datetime import datetime 
 import sqlite3, pandas as pd 
 
-import src.domain.weather as weather 
-import src.domain.taxi as taxi 
-import src.domain.holiday as holiday 
-import src.app.quarantine as quarantine 
-import src.app.report as report
+import src.common.domain.weather as weather 
+import src.common.domain.taxi as taxi 
+import src.common.domain.holiday as holiday 
+import src.etl.app.quarantine as quarantine 
+import src.etl.app.report as report
 
-#from src.domain.taxi import taxi_fetcher, taxi_transformer, TaxiCuratedSchema 
-#from src.domain.holiday import holiday_fetcher, holiday_transformer, HolidayCuratedSchema 
-from src.app.pipeline import ETLConfig, ETLPipeline, to_records, to_quarantine 
-from src.app.errors import ETLError
-
-#from src.infra.repository import Repository, RepositoryError 
-from src.infra.local_repository import LocalRepository 
+from src.etl.app.pipeline import ETLConfig, ETLPipeline 
+from src.common.infra.local_repository import LocalRepository 
 
 
 
@@ -118,54 +113,54 @@ holiday_config = ETLConfig(
     transformer=holiday.holiday_transformer, 
 )
 
-etl = ETLPipeline(weather_config) 
-etl._init_context(interval, False) 
 
-print(f"[Running - {etl.config.pipeline_name}]") 
-try:
-    # extraction
-    ext = etl._extraction() 
-
-    # introduce invalid data point 
-    ext.loc[0, 'snow'] = -10
-
-    print(f"[Extraction - {ext.shape}, target table {etl.config.raw_table}]") 
-
-    # transformation 
-    trf = etl._transformation(ext) 
-    print(f"[Transformation - {trf.shape}]") 
-
-    # loading 
-    print(f"[Loading - target table {etl.config.curated_table}]") 
-    etl._loading(trf) 
-    print(f"[Complete]") 
-
-except ETLError as e: # 
-    etl.context.error = e 
-    print(f"[ETL error] {e}") 
-    # log( pipeline error ... ) 
-
-rep = etl._make_report(etl.config, etl.context) 
-etl._save_report(rep) 
-#print(rep)
+configs = [weather_config, taxi_config, holiday_config]
+# configs = [holiday_config] 
+for config in configs: 
+    etl = ETLPipeline(config) 
+    report = etl.run(interval) 
+    print(report)
 
 
 
-# payload = ext.loc[invalids.index].to_dict('records') 
-# # ' '.join(f"{k}:{v}") for k,v in row 
-# error = [ f"{row['error_type']}:{row['check']} at column {row['column']}"  for row in invalids[['error_type', 'check', 'column',]].to_dict('records') ] 
-# print(error) 
-# qs = pd.DataFrame({'payload':payload, 'error':error})
-# qs['run_id'] = 
-# print(qs)
+
+# etl = ETLPipeline(weather_config) 
+# etl._init_context(interval, False) 
+
+# print(f"[Running - {etl.config.pipeline_name}]") 
+# try:
+#     # extraction
+#     ext = etl._extraction() 
+
+#     # introduce invalid data point 
+#     ext.loc[0, 'snow'] = -10
+
+#     print(f"[Extraction - {ext.shape}, target table {etl.config.raw_table}]") 
+
+#     # transformation 
+#     trf = etl._transformation(ext) 
+#     print(f"[Transformation - {trf.shape}]") 
+
+#     # loading 
+#     print(f"[Loading - target table {etl.config.curated_table}]") 
+#     etl._loading(trf) 
+#     print(f"[Complete]") 
+
+# except ETLError as e: # 
+#     etl.context.error = e 
+#     print(f"[ETL error] {e}") 
+#     # log( pipeline error ... ) 
+
+# rep = etl._make_report(etl.config, etl.context) 
+# etl._save_report(rep) 
+# #print(rep) 
 
 
-# configs = [weather_config, taxi_config, holiday_config]
-# # configs = [holiday_config] 
-# for config in configs: 
-#     etl = ETLPipeline(config) 
-#     report = etl.run(interval) 
-#     print(report)
 
-
-
+# # payload = ext.loc[invalids.index].to_dict('records') 
+# # # ' '.join(f"{k}:{v}") for k,v in row 
+# # error = [ f"{row['error_type']}:{row['check']} at column {row['column']}"  for row in invalids[['error_type', 'check', 'column',]].to_dict('records') ] 
+# # print(error) 
+# # qs = pd.DataFrame({'payload':payload, 'error':error})
+# # qs['run_id'] = 
+# # print(qs)

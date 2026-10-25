@@ -6,8 +6,8 @@ import pandas as pd
 import portion as P
 from sqlalchemy import column as c
 
-from src.domain.weather import weather_fetcher
-from src.infra.local_repository import LocalRepository, LocalRepositoryError
+from src.common.domain.weather import weather_fetcher
+from src.common.infra.local_repository import LocalRepository, LocalRepositoryError
 
 
 DB_PATH = Path(__file__).parent.parent / "data" / "local.db"   # tp/data/local.db

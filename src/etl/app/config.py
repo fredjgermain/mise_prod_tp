@@ -6,7 +6,7 @@ from portion import Interval
 from typing import Callable 
 
 
-from .ports import IRepository 
+from common.app.ports import IRepository 
 
 
 @dataclass
