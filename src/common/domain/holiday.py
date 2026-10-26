@@ -101,21 +101,34 @@ def holiday_fetch_realized(years_of_interest:list) -> pd.DataFrame:
 
 # TRANSFORMER -----------------------------------------------------------------
 def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
-    trf = data.copy()
-    trf = trf.sort_values(by=TIME_FIELD)
-
-    # Fill the entire interval with daily timestamps
     dates = pd.date_range(
         start=pd.Timestamp(interval.lower),
         end=pd.Timestamp(interval.upper),
         freq='D',
     )
 
-    trf = trf.reindex(dates, fill_value='')
-    trf[TIME_FIELD] = dates
+    trf = data.set_index(TIME_FIELD).sort_index()
+    trf = trf.reindex(dates, fill_value='')      # matches holidays by date; other days get ''
+    trf.index.name = TIME_FIELD
 
-    # Restore sequential integer index and preserve date column
-    return trf.reset_index(drop=True)
+    return trf.reset_index()                     # date back as a column, index 0..n
+
+# def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
+#     trf = data.copy()
+#     trf = trf.sort_values(by=TIME_FIELD)
+
+#     # Fill the entire interval with daily timestamps
+#     dates = pd.date_range(
+#         start=pd.Timestamp(interval.lower),
+#         end=pd.Timestamp(interval.upper),
+#         freq='D',
+#     )
+
+#     trf = trf.reindex(dates, fill_value='')
+#     trf[TIME_FIELD] = dates
+
+#     # Restore sequential integer index and preserve date column
+#     return trf.reset_index(drop=True)
 
 
 # !! with one-hot encoding ... to be moved in feature engineering instead. 

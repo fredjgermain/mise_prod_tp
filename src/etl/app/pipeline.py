@@ -20,6 +20,7 @@ from .errors import (
     LoadingError, 
     ) 
 from .report import ETLReport 
+from common.utils import schema_validations
 
 
 
@@ -30,7 +31,6 @@ def to_records(df: pd.DataFrame) -> list[dict]:
     '''
     # object dtype so pandas keeps None instead of turning it back into nan/NaT
     return df.astype(object).where(df.notna(), None).to_dict("records")
-
 
 
 
@@ -141,10 +141,10 @@ class ETLPipeline:
         # log( pipeline validation and transformation ... )  
 
         # pre validation 
-        # invalids = self._validations(raw, self.config.raw_schema) 
-        # self._quarantine(raw.loc[invalids.index]) # if not empty raise exception and block transformation
-        invalids = self._validations(raw, self.config.raw_schema)
-        self._quarantine(to_quarantine(raw, invalids, self.context.run_id))
+        #invalids = self._validations(raw, self.config.raw_schema) 
+        invalids = schema_validations(raw, self.config.raw_schema) 
+        self._quarantine(to_quarantine(raw, invalids, self.context.run_id)) 
+        # !! blocks if invalids data points are present. 
 
         try:
             trf = self.config.transformer(raw, self.context.interval) 
@@ -152,21 +152,22 @@ class ETLPipeline:
             raise TransformationError('Error in transformation function') from e 
 
         # post validation 
-        invalids = self._validations(trf, self.config.curated_schema) 
+        #invalids = self._validations(trf, self.config.curated_schema) 
+        invalids = schema_validations(trf, self.config.curated_schema) 
         self._quarantine(trf.loc[invalids.index]) # if not empty raise exception and block transformation 
         return trf
 
 
 
-    def _validations(self, data:pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd.DataFrame:
-        try:
-            schema.validate(data, lazy=True)
-            return pd.DataFrame(columns=['index', 'column', 'check', 'error_type'])
-        except pa.errors.SchemaErrors as e:
-            cases:pd.DataFrame = e.failure_cases
-            df = cases[['index', 'column', 'check']].reset_index(drop=True)
-            df['error_type'] = pa.errors.SchemaErrors.__name__
-            return df
+    # def _validations(self, data:pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd.DataFrame:
+    #     try:
+    #         schema.validate(data, lazy=True)
+    #         return pd.DataFrame(columns=['index', 'column', 'check', 'error_type'])
+    #     except pa.errors.SchemaErrors as e:
+    #         cases:pd.DataFrame = e.failure_cases
+    #         df = cases[['index', 'column', 'check']].reset_index(drop=True)
+    #         df['error_type'] = pa.errors.SchemaErrors.__name__
+    #         return df
 
 
 
@@ -223,32 +224,5 @@ class ETLPipeline:
             self.config.repo.upsert(self.config.report_table, [self._report_record(report)])
         except Exception as e:
             print(f"[Report] could not save report {report.run_id}: {e}")   # never hide the run's own error
-
-    # # replace this methods with a field selection over config.to_dict and context and concatenate them selectively? 
-    # def _make_report(config:ETLConfig, context:ETLContext) -> ETLReport:
-    #     return ETLReport( 
-    #         run_id = context.run_id,
-    #         interval = context.interval, 
-
-    #         start_time = context.start_time, 
-    #         end_time= context.end_time, 
-
-    #         n_raw = context.n_raw, 
-    #         n_curated = context.n_curated,
-    #         n_quarantined= context.n_quarantined,
-
-    #         error = context.error, 
-
-    #         pipeline_name = config.pipeline_name, 
-            
-    #         time_field = config.time_field, 
-    #         time_delta = config.time_delta, 
-
-    #         raw_table = config.raw_table, 
-    #         curated_table = config.curated_table, 
-    #         quarantine_table = config.quarantine_table, 
-
-    #         schema = config.schema
-    #     )
 
 
