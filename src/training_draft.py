@@ -1,73 +1,19 @@
-# ingest curated data for all 3 sources 
-# Sanity check on curated data, continuous data is critical for training 
-
-
-# Training pipeline 
-# - ingest 
-# - wrangle (validation & transformation if needed) 
-# - feature engineering 
-# - split 
-
-# Wrangler function , including validation for each data source, might do nothing. 
-# Feature engineering on entire data. 
-
-
 import pandas as pd 
-import pandera.pandas as pa 
-import portion as P 
-from portion import Interval 
+import numpy as np 
 from pathlib import Path 
 
-from sqlalchemy import column as c 
-from datetime import datetime 
-import sqlite3, pandas as pd 
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+#from statsmodels.stats.diagnostic import acorr_ljungbox
 
-from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
+from xgboost import XGBRegressor
 
-import common.domain.weather as weather 
-import common.domain.taxi as taxi 
-import common.domain.holiday as holiday 
+from training.domain.taxi import taxi_config
+from training.domain.holiday import holiday_config
+from training.domain.weather import weather_config
+from training.feature_engineering import split
 
 from common.infra.local_repository import LocalRepository 
 from common.utils import schema_validations 
-
-
-def taxi_wrangler(_df:pd.DataFrame) -> pd.DataFrame: 
-    # normalize date 
-    #return _df.copy()
-
-    df = _df.copy() 
-    df['time'] = df['date'] 
-    df['hour'] = df['date'].dt.hour 
-    df['month'] = df['date'].dt.month 
-    df['date'] = df['date'].dt.normalize() 
-    df['dayofweek'] = df['date'].dt.dayofweek 
-
-    # compute lags and windows here ?? 
-    return df 
-
-
-encode = ColumnTransformer(
-    [
-        ("date", "passthrough", ["date"]),
-        ("holiday", OneHotEncoder(drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int), ["holiday"])
-    ],
-    remainder="passthrough",
-    verbose_feature_names_out=False, 
-)
-encode.set_output(transform="pandas") 
-
-
-def holiday_wrangler(_df:pd.DataFrame) -> pd.DataFrame: 
-    # one hot-encoding 
-    #return _df.copy() 
-    return encode.fit_transform(_df) 
-
-
-def weather_wrangler(_df:pd.DataFrame) -> pd.DataFrame: 
-
-    return _df.copy() 
 
 
 
@@ -78,40 +24,84 @@ DB_PATH = Path(__file__).parent.parent / "data" / "local.db"   # tp/data/local.d
 #DB_PATH.unlink(missing_ok=True) 
 repo = LocalRepository(str(DB_PATH)) 
 
-# config 
-#PreWranglingSchema = taxi.TaxiCuratedSchema 
-PreWranglingSchema = holiday.HolidayCuratedSchema
-#PostWranglingSchema = taxi.TaxiCuratedSchema 
-wrangler:callable = holiday_wrangler 
 
 
-# ingestion 
-df_taxi = pd.DataFrame(repo.read(taxi.CURATED_TABLE) ) 
-df_weather = pd.DataFrame(repo.read(weather.CURATED_TABLE) ) 
-df_holiday = pd.DataFrame(repo.read(holiday.CURATED_TABLE) ) 
+# feature engineering of all 3 sources 
+featured = pd.DataFrame() 
+for source, schema, wrangler in [taxi_config, weather_config, holiday_config]: 
+    # ingest 
+    df = pd.DataFrame(repo.read(source)) 
+    invalids = schema_validations(df, schema) 
+    if not invalids.empty: 
+        raise Exception('Pre wrangling validation failure') 
 
-print(df_taxi) # validate for continuity, transformation if any, post-validate for continuity 
-print(df_weather) # validate for continuity, transformation if any, post-validate for continuity 
-print(df_holiday) # pre-validate for continuity, one hot encoding. post-validate for continuity 
+    # merge on normalized "date": taxi, weather, holiday
+    if featured.empty:
+        featured = wrangler(df)
+    else:
+        featured = pd.merge(featured, wrangler(df), on='date', how='left') 
 
-data = df_holiday.copy() 
 
-# wrangling (validation and preparation) 
-invalids = schema_validations(data, PreWranglingSchema) 
-if not invalids.empty: 
-    raise Exception('Pre wrangling validation failure') 
+# split 1 year before the end of the dataset. (testset contains 1 year of datapoints) 
+last = featured["date"].max() 
+SPLIT_TIME = (last - pd.DateOffset(years=1)).normalize()    # midnight, one year before the end 
+train, test = split(featured, SPLIT_TIME) 
 
-trf = wrangler(data) 
-
-print(trf) 
-
-# merge data into a single dataset 
-# feature engineering 
-# split 
 
 # train 
+DEFAULT_PARAMS = {
+    "max_depth": 8,
+    "learning_rate": 0.03,
+    "n_estimators": 700,
+    "subsample": 0.8,
+    "colsample_bytree": 0.7,
+    "min_child_weight": 7,
+}
+
+target = 'Y' 
+pred = 'Y_pred'
+time = 'time' 
+features = [c for c in train.columns if c not in [target, time, 'date']] 
+
+model_params = DEFAULT_PARAMS 
+model = XGBRegressor(**model_params) 
+model.fit(train[features], train[target]) 
+
 # store model 
+
 
 # eval model 
 # store eval metric 
+predicted = test[[time, target]].copy() 
+predicted[pred] = model.predict(test[features]) 
+residuals = predicted[target] - predicted[pred] 
 
+mae = mean_absolute_error(predicted[target], predicted[pred]) 
+rmse = np.sqrt(mean_squared_error(predicted[target], predicted[pred])) 
+mean_y = predicted[target].mean() 
+
+
+metrics = {
+    "n": len(predicted),
+    "mae": float(mae),
+    "rmse": float(rmse),
+    # Scaled by mean demand, so the error stays comparable as ridership drifts.
+    "mae_pct": float(mae / mean_y),
+    "rmse_pct": float(rmse / mean_y),
+    "r2": float(r2_score(predicted[target], predicted[pred])),
+    "residual_mean": float(residuals.mean()),
+    "residual_std": float(residuals.std()),
+    "residual_min": float(residuals.min()),
+    "residual_max": float(residuals.max()),
+}
+
+
+print(f'mae {mae}') 
+print(f'rmse {rmse}') 
+print(f'mean_y {mean_y}') 
+print(f'metrics {metrics}') 
+
+# Autocorrelation left in the residuals means predictable structure the model missed.
+# if len(residuals) > LJUNG_BOX_LAG:
+#     lb = acorr_ljungbox(residuals, lags=[LJUNG_BOX_LAG], return_df=True)
+#     metrics["ljung_box_p_lag24"] = float(lb["lb_pvalue"].iloc[0])
