@@ -3,7 +3,7 @@ import numpy as np
 from pathlib import Path 
 
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-#from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.stats.diagnostic import acorr_ljungbox
 
 from xgboost import XGBRegressor
 
@@ -47,6 +47,7 @@ last = featured["date"].max()
 SPLIT_TIME = (last - pd.DateOffset(years=1)).normalize()    # midnight, one year before the end 
 train, test = split(featured, SPLIT_TIME) 
 
+LJUNG_BOX_LAG = 24  # a day of hourly residuals: catches leftover daily seasonality
 
 # train 
 DEFAULT_PARAMS = {
@@ -102,6 +103,6 @@ print(f'mean_y {mean_y}')
 print(f'metrics {metrics}') 
 
 # Autocorrelation left in the residuals means predictable structure the model missed.
-# if len(residuals) > LJUNG_BOX_LAG:
-#     lb = acorr_ljungbox(residuals, lags=[LJUNG_BOX_LAG], return_df=True)
-#     metrics["ljung_box_p_lag24"] = float(lb["lb_pvalue"].iloc[0])
+if len(residuals) > LJUNG_BOX_LAG:
+    lb = acorr_ljungbox(residuals, lags=[LJUNG_BOX_LAG], return_df=True)
+    metrics["ljung_box_p_lag24"] = float(lb["lb_pvalue"].iloc[0])

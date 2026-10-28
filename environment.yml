@@ -2,7 +2,7 @@ name: mise_prod_tp
 channels:
   - conda-forge
 dependencies:
-  - python=3.13
+  - python=3.12
   - pip
   - pip:
       - pandas
@@ -20,7 +20,8 @@ dependencies:
       - xgboost
       - scikit-learn
       - sqlalchemy
-      # - mlflow
+      - statsmodels
+      - mlflow
       - pytest
       - ipykernel
       - python-dotenv

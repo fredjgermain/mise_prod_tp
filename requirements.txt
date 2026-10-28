@@ -1,0 +1,21 @@
+# Same packages as the pip: section of environment.yml (Python 3.12, see setup_uv.md)
+pandas
+pandera[pandas]
+numpy
+pyarrow
+portion
+pydantic
+requests
+supabase
+holidays
+flask
+matplotlib
+seaborn
+xgboost
+scikit-learn
+statsmodels
+sqlalchemy
+mlflow
+pytest
+ipykernel
+python-dotenv

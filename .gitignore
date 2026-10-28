@@ -11,6 +11,8 @@ data/
 env_issues.md
 *.ipynb
 
+
+environment.lock.yml
 brainstorm.md
 note.md
 todo.md
