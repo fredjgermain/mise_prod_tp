@@ -5,16 +5,14 @@ from pathlib import Path
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from statsmodels.stats.diagnostic import acorr_ljungbox
 
-from xgboost import XGBRegressor
+from xgboost import XGBRegressor 
 
-from training.domain.taxi import taxi_config
-from training.domain.holiday import holiday_config
-from training.domain.weather import weather_config
-from training.feature_engineering import split
+import common.domain.weather as weather 
+import common.domain.taxi as taxi 
+import common.domain.holiday as holiday 
+from common.utils import split, schema_validations 
 
 from common.infra.local_repository import LocalRepository 
-from common.utils import schema_validations 
-
 
 
 DB_PATH = Path(__file__).parent.parent / "data" / "local.db"   # tp/data/local.db 
@@ -24,6 +22,25 @@ DB_PATH = Path(__file__).parent.parent / "data" / "local.db"   # tp/data/local.d
 #DB_PATH.unlink(missing_ok=True) 
 repo = LocalRepository(str(DB_PATH)) 
 
+
+# CONFIG 
+taxi_config = (
+    taxi.CURATED_TABLE, 
+    taxi.TaxiCuratedSchema, 
+    taxi.taxi_features
+)
+
+weather_config = (
+    weather.CURATED_TABLE, 
+    weather.WeatherCuratedSchema, 
+    weather.weather_features, 
+)
+
+holiday_config = (
+    holiday.CURATED_TABLE, 
+    holiday.HolidayCuratedSchema, 
+    holiday.holiday_features, 
+)
 
 
 # feature engineering of all 3 sources 

@@ -1,6 +1,6 @@
 name: mise_prod_tp
 channels:
-  - conda-forge
+  - defaults # defaults is signed and not blocked by Smart App Control. 
 dependencies:
   - python=3.12
   - pip

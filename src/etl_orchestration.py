@@ -1,12 +1,6 @@
 import pandas as pd 
-import pandera.pandas as pa 
 import portion as P 
-from portion import Interval 
 from pathlib import Path 
-
-from sqlalchemy import column as c 
-from datetime import datetime 
-import sqlite3, pandas as pd 
 
 import common.domain.weather as weather 
 import common.domain.taxi as taxi 

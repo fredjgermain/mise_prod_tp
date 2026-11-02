@@ -1,6 +1,5 @@
-import pandas as pd 
-
 import re 
+import pandas as pd 
 import holidays 
 from portion import Interval
 
@@ -8,6 +7,8 @@ from portion import Interval
 import pandera.pandas as pa 
 from pandera.typing import Series 
 
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder
 
 
 # TIME FIELDS -----------------------------------------------------------------
@@ -98,7 +99,6 @@ def holiday_fetch_realized(years_of_interest:list) -> pd.DataFrame:
     return df 
 
 
-
 # TRANSFORMER -----------------------------------------------------------------
 def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
     dates = pd.date_range(
@@ -112,6 +112,33 @@ def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
     trf.index.name = TIME_FIELD
 
     return trf.reset_index()                     # date back as a column, index 0..n
+
+
+# FEATURES ---------------------------------------------------------------------
+def holiday_features(_df:pd.DataFrame) -> pd.DataFrame: 
+    encode = ColumnTransformer(
+        [
+            ("date", "passthrough", ["date"]),
+            ("holiday", OneHotEncoder(drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int), ["holiday"])
+        ],
+        remainder="passthrough",
+        verbose_feature_names_out=False, 
+    )
+    encode.set_output(transform="pandas") 
+    # one hot-encoding 
+    #return _df.copy() 
+    return encode.fit_transform(_df) 
+
+
+
+# FORECASTING -------------------------------------------------------------------
+def holiday_forecast(interval: Interval) -> pd.DataFrame:
+    '''
+    holiday_fetcher can return realized and future values both. 
+    '''
+    return holiday_fetcher(interval)
+
+
 
 # def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
 #     trf = data.copy()

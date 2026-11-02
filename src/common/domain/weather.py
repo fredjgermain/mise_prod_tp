@@ -188,5 +188,22 @@ def weather_transformer(data:pd.DataFrame, _:Interval) -> pd.DataFrame:
 
 
 
+# FEATURES -------------------------------------------------------------------
+def weather_features(_df:pd.DataFrame) -> pd.DataFrame: 
+    # convert bool columns to 0-1
+    df = _df.copy() 
+    bool_cols = df.select_dtypes(include='bool').columns 
+    df[bool_cols] = df[bool_cols].astype(int) 
+    return df 
+
+
+# FORECAST --------------------------------------------------------------------
+def weather_forecast(interval: Interval) -> pd.DataFrame:
+    ''' 
+    Return either realized or forecasted weather values for a given interval. 
+    ''' 
+    return pd.DataFrame()
+
+
 
     
