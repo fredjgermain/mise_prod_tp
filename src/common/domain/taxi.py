@@ -68,12 +68,15 @@ def taxi_fetcher(interval:Interval) -> pd.DataFrame:
     # limit interval between min 2022-01-01 and today
     
     prefix = 'green_tripdata'
-    return pd.concat([
+    df =  pd.concat([
       taxi_fetch_realized(
         prefix = prefix, 
         start=pd.Timestamp(i.lower).strftime("%Y-%m-%d"),
         end=pd.Timestamp(i.upper).strftime("%Y-%m-%d") 
       ) for i in interval])
+
+    in_interval = df['date'].apply(lambda d: d in interval)
+    return df[in_interval].reset_index(drop=True)
 
 
 def fetch_taxi_data(base_url:str, prefix:str, year:int, month:int, retries:int=2) -> pd.DataFrame: 
@@ -93,7 +96,6 @@ def fetch_taxi_data(base_url:str, prefix:str, year:int, month:int, retries:int=2
 
 
 def taxi_fetch_realized(prefix:str, start:str=None, end:str=None) -> pd.DataFrame: 
-    
     start = start or '2022-01-01'
     end = end or datetime.now().strftime("%Y-%m-%d")
     
@@ -114,6 +116,7 @@ def taxi_fetch_realized(prefix:str, start:str=None, end:str=None) -> pd.DataFram
       return pd.DataFrame() 
     df = pd.concat(dfs) 
     return df
+
 
 
 def taxi_wrangle(df:pd.DataFrame, year:int, month:int) -> pd.DataFrame: 

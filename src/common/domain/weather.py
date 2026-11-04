@@ -100,6 +100,13 @@ class WeatherCuratedSchema(pa.DataFrameModel):
 
 
 # FETCHER ---------------------------------------------------------------------
+COORDS: dict = {"latitude": 40.71, "longitude": -74.01}
+FETCH_COLUMNS: list = [
+        "precipitation_sum", "snowfall_sum", "temperature_2m_max",
+        "windspeed_10m_mean", "temperature_2m_min", "weathercode"]
+FORECAST_MAX_DAYS = 16      # Open-Meteo limit, today included
+
+
 def weather_fetcher(interval:Interval) -> pd.DataFrame:
     # limit interval between min 2022-01-01 and today
     return pd.concat([
@@ -109,22 +116,26 @@ def weather_fetcher(interval:Interval) -> pd.DataFrame:
         ) for i in interval])
 
 
-def weather_fetch_realized(start:str=None, end:str=None) -> pd.DataFrame: 
-    coords: dict = {"latitude": 40.71, "longitude": -74.01}
-
-    fetch_columns: list = [
-        "precipitation_sum", "snowfall_sum", "temperature_2m_max",
-        "windspeed_10m_mean", "temperature_2m_min", "weathercode"]
-    
+def weather_fetch_realized(start:str=None, end:str=None) -> pd.DataFrame:     
     res = requests.get("https://archive-api.open-meteo.com/v1/archive", params={ 
-        **coords, 
+        **COORDS, 
         "start_date": start or "2022-01-01", 
         "end_date": end or datetime.now().strftime("%Y-%m-%d"), 
-        "daily": fetch_columns, 
+        "daily": FETCH_COLUMNS, 
     }) 
     data = res.json() 
     return weather_wrangle( pd.DataFrame(data["daily"]) ) # minor transformation
 
+
+def weather_fetch_forecast(forecast_days:int, past_days:int=0) -> pd.DataFrame: 
+      res = requests.get("https://api.open-meteo.com/v1/forecast", params={ 
+        **COORDS, 
+        "daily": FETCH_COLUMNS, 
+        "forecast_days": forecast_days, 
+        "past_days": past_days, 
+      }) 
+      data = res.json() 
+      return weather_wrangle( pd.DataFrame(data["daily"]) ) # minor transformation
 
 
 def weather_wrangle(df:pd.DataFrame) -> pd.DataFrame: 
@@ -198,12 +209,45 @@ def weather_features(_df:pd.DataFrame) -> pd.DataFrame:
 
 
 # FORECAST --------------------------------------------------------------------
-def weather_forecast(interval: Interval) -> pd.DataFrame:
+def weather_forecast(interval:Interval) -> pd.DataFrame: 
     ''' 
     Return either realized or forecasted weather values for a given interval. 
+    Past days come from the archive, as far as it has data (it lags a few days 
+    behind today). Every later day, today included, comes from the forecast. 
     ''' 
-    return pd.DataFrame()
+    if interval.empty:
+        return pd.DataFrame()
 
+    start = pd.Timestamp(interval.lower).normalize()
+    end = pd.Timestamp(interval.upper).normalize()
+    today = pd.Timestamp.today().normalize()
 
+    if end >= today + pd.Timedelta(days=FORECAST_MAX_DAYS):
+        raise ValueError(
+            f"Forecast only reaches {FORECAST_MAX_DAYS - 1} days ahead; interval ends {end.date()}")
 
-    
+    frames = []
+
+    # 1. Realized: archive up to yesterday, keeping only the days it has data for
+    last_realized = start - pd.Timedelta(days=1)
+    if start < today:
+        realized = weather_fetch_realized(
+            start=start.strftime("%Y-%m-%d"),
+            end=min(end, today - pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+        ).dropna()                                  # unavailable recent days come back as nulls
+        if not realized.empty:
+            frames.append(realized)
+            last_realized = realized[TIME_FIELD].max()
+
+    # 2. Forecast: every day after the last realized one
+    first_missing = last_realized + pd.Timedelta(days=1)
+    if first_missing <= end:
+        forecast = weather_fetch_forecast(
+            forecast_days=max((end - today).days + 1, 1),
+            past_days=max((today - first_missing).days, 0),
+        )
+        frames.append(forecast[forecast[TIME_FIELD] >= first_missing])
+
+    df = pd.concat(frames, ignore_index=True)
+    in_interval = df[TIME_FIELD].apply(lambda d: d in interval)
+    return df[in_interval].sort_values(TIME_FIELD).reset_index(drop=True)

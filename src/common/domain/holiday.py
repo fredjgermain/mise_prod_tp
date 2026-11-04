@@ -132,51 +132,9 @@ def holiday_features(_df:pd.DataFrame) -> pd.DataFrame:
 
 
 # FORECASTING -------------------------------------------------------------------
-def holiday_forecast(interval: Interval) -> pd.DataFrame:
+def holiday_forecast(interval:Interval) -> pd.DataFrame:
     '''
     holiday_fetcher can return realized and future values both. 
     '''
     return holiday_fetcher(interval)
-
-
-
-# def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
-#     trf = data.copy()
-#     trf = trf.sort_values(by=TIME_FIELD)
-
-#     # Fill the entire interval with daily timestamps
-#     dates = pd.date_range(
-#         start=pd.Timestamp(interval.lower),
-#         end=pd.Timestamp(interval.upper),
-#         freq='D',
-#     )
-
-#     trf = trf.reindex(dates, fill_value='')
-#     trf[TIME_FIELD] = dates
-
-#     # Restore sequential integer index and preserve date column
-#     return trf.reset_index(drop=True)
-
-
-# !! with one-hot encoding ... to be moved in feature engineering instead. 
-# def holiday_transformer(data: pd.DataFrame, interval: Interval) -> pd.DataFrame:
-
-#     trf = data.copy()
-#     trf = trf.sort_values(by=TIME_FIELD)
-
-#     # One-hot encoding
-#     trf = pd.get_dummies(trf, columns=['holiday'], dtype=int)
-#     trf = trf.set_index(TIME_FIELD).sort_index()
-
-#     # Fill the entire interval with daily timestamps
-#     dates = pd.date_range(
-#         start=pd.Timestamp(interval.lower),
-#         end=pd.Timestamp(interval.upper),
-#         freq='D',
-#     )
-#     trf = trf.reindex(dates, fill_value=0)
-#     trf.index.name = TIME_FIELD
-
-#     # Restore sequential integer index and preserve date column
-#     return trf.reset_index()
 
