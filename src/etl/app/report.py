@@ -19,6 +19,7 @@ class ETLReportSchema(pa.DataFrameModel):
 
     start_time: Series[pa.DateTime]
     end_time: Series[pa.DateTime]
+    duration_s: Series[float] = pa.Field(ge=0)
 
     n_raw: Series[int] = pa.Field(ge=0)
     n_curated: Series[int] = pa.Field(ge=0)
@@ -46,6 +47,7 @@ class ETLReport:
 
     start_time:datetime 
     end_time:datetime 
+    duration_s:float 
 
     n_raw:int 
     n_curated:int 

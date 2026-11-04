@@ -196,12 +196,15 @@ class ETLPipeline:
 
 
     def _make_report(self, config:ETLConfig, context:ETLContext) -> ETLReport:
-        
+        end_time = datetime.now()
+
         # destructure config and context into an ETLReport
         names = {f.name for f in fields(ETLReport)}
-        return ETLReport(
-            **{k:v for k,v in (vars(config) | vars(context)).items() if k in names}
-        )
+        values = {k:v for k,v in (vars(config) | vars(context)).items() if k in names}
+        return ETLReport(**(values | {
+            'end_time': end_time,
+            'duration_s': (end_time - context.start_time).total_seconds(),
+        }))
     
 
     def _report_record(self, report: ETLReport) -> dict:
