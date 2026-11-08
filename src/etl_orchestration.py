@@ -1,111 +1,87 @@
 import argparse
 import sys
 
-import common.domain.weather as weather
-import common.domain.taxi as taxi
-import common.domain.holiday as holiday
+from datetime import datetime
+from pathlib import Path 
+from dataclasses import dataclass, field, asdict
+import portion as P
+from portion import Interval
+
+import common.domain.configs as domain_config
 import etl.app.quarantine as quarantine
 import etl.app.report as report
 
-from common.app.ports import IRepository
-from common.cli import add_db_arg, add_interval_args, interval_from_args
-from etl.app.pipeline import ETLConfig, ETLPipeline
-from init_db import init_repo, reset_db
+from common.app.ports import IRepository 
+from common.cli import add_db_arg, add_interval_args, interval_from_args, DEFAULT_DB 
+from etl.app.pipeline import ETLConfig, ETLPipeline 
+from init_db import init_repo, reset_db 
+import tyro 
+
+
+WEATHER = domain_config.WEATHER_CONFIG 
+TAXI = domain_config.TAXI_CONFIG 
+HOLIDAY = domain_config.HOLIDAY_CONFIG 
 
 
 TABLES = [      # (table, schema, primary key): the create_table calls of the draft
-    (weather.RAW_TABLE, weather.WeatherRawSchema, [weather.TIME_FIELD]),
-    (weather.CURATED_TABLE, weather.WeatherCuratedSchema, [weather.TIME_FIELD]),
-    (taxi.RAW_TABLE, taxi.TaxiRawSchema, [taxi.TIME_FIELD]),
-    (taxi.CURATED_TABLE, taxi.TaxiCuratedSchema, [taxi.TIME_FIELD]),
-    (holiday.RAW_TABLE, holiday.HolidayRawSchema, [holiday.TIME_FIELD]),
-    (holiday.CURATED_TABLE, holiday.HolidayCuratedSchema, [holiday.TIME_FIELD]),
+    (WEATHER.raw_table, WEATHER.raw_schema, [WEATHER.time_field]),
+    (WEATHER.curated_table, WEATHER.curated_schema, [WEATHER.time_field]),
+    (TAXI.raw_table, TAXI.raw_schema, [TAXI.time_field]),
+    (TAXI.curated_table, TAXI.curated_schema, [TAXI.time_field]),
+    (HOLIDAY.raw_table, HOLIDAY.raw_schema, [HOLIDAY.time_field]),
+    (HOLIDAY.curated_table, HOLIDAY.curated_schema, [HOLIDAY.time_field]),
     (quarantine.QUARANTINE_TABLE, quarantine.QuarantineSchema, [quarantine.QUARANTINE_PK]),
     (report.REPORT_TABLE, report.ETLReportSchema, [report.REPORT_PK]),
 ]
 
 
 def make_configs(repo: IRepository) -> dict[str, ETLConfig]:
-    weather_config = ETLConfig( 
-        pipeline_name=weather.PIPELINE_NAME, 
-        time_field=weather.TIME_FIELD, 
-        time_delta=weather.TIME_DELTA, 
-        raw_table=weather.RAW_TABLE, 
-        raw_schema=weather.WeatherRawSchema, 
-        curated_table=weather.CURATED_TABLE, 
-        curated_schema=weather.WeatherCuratedSchema, 
-        quarantine_table=quarantine.QUARANTINE_TABLE, 
-        report_table=report.REPORT_TABLE, 
-        repo=repo, 
-        fetcher=weather.weather_fetcher, 
-        transformer=weather.weather_transformer, 
-        ) 
+    common_config = {
+        'quarantine_table':quarantine.QUARANTINE_TABLE, 
+        'report_table':report.REPORT_TABLE, 
+        'repo':repo, 
+    }
 
-    taxi_config = ETLConfig( 
-        pipeline_name=taxi.PIPELINE_NAME, 
-        time_field=taxi.TIME_FIELD, 
-        time_delta=taxi.TIME_DELTA, 
-        raw_table=taxi.RAW_TABLE, 
-        raw_schema=taxi.TaxiRawSchema, 
-        curated_table=taxi.CURATED_TABLE, 
-        curated_schema=taxi.TaxiCuratedSchema, 
-        quarantine_table=quarantine.QUARANTINE_TABLE, 
-        report_table=report.REPORT_TABLE, 
-        repo=repo, 
-        fetcher=taxi.taxi_fetcher, 
-        transformer=taxi.taxi_transformer, 
-        )
+    return {
+        "weather": ETLConfig(**asdict(WEATHER), **common_config), 
+        "taxi": ETLConfig( **asdict(TAXI), **common_config), 
+        "holiday": ETLConfig( **asdict(HOLIDAY), **common_config)
+    }
 
-    holiday_config = ETLConfig(
-        pipeline_name=holiday.PIPELINE_NAME, 
-        time_field=holiday.TIME_FIELD, 
-        time_delta=holiday.TIME_DELTA, 
-        raw_table=holiday.RAW_TABLE, 
-        raw_schema=holiday.HolidayRawSchema, 
-        curated_table=holiday.CURATED_TABLE, 
-        curated_schema=holiday.HolidayCuratedSchema, 
-        quarantine_table=quarantine.QUARANTINE_TABLE, 
-        report_table=report.REPORT_TABLE, 
-        repo=repo, 
-        fetcher=holiday.holiday_fetcher, 
-        transformer=holiday.holiday_transformer, 
-    )
-
-    return {"weather": weather_config, "taxi": taxi_config, "holiday": holiday_config}
+SOURCES = ["weather", "taxi", "holiday"] 
 
 
-SOURCES = ["weather", "taxi", "holiday"]
+@dataclass 
+class ETLCliDto: 
+    sources: list[str] = field(default_factory=lambda: list(SOURCES)) 
+    start:datetime | None = None
+    end:datetime | None = None
+    reset: bool = False 
+    refresh_raw: bool = False 
+    db: Path = DEFAULT_DB                                   # from common.cli
 
-def parse_args(argv: list[str] | None = None) -> tuple[argparse.ArgumentParser, argparse.Namespace]:
-    parser = argparse.ArgumentParser(description="Run the ETL pipelines over a time interval.")
-    add_interval_args(parser)
-    parser.add_argument("--sources", nargs="+", choices=SOURCES, default=SOURCES,
-                        help="pipelines to run, in this order (default: all)")
-    parser.add_argument("--reset", action="store_true",
-                        help="delete the database first: every table, quarantine and reports included")
-    parser.add_argument("--refresh-raw", action="store_true",
-                        help="refreshes and override raw datasets.")
-    add_db_arg(parser) 
-    return parser, parser.parse_args(argv)
+    def make_interval(self) -> Interval: 
+        return P.closed(self.start, self.end) 
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser, args = parse_args(argv)
-    interval = interval_from_args(parser, args)
+def main(argv: list[str] | None = None) -> int: 
+    args = tyro.cli(ETLCliDto) 
+    interval = args.make_interval() 
 
-    if args.reset: 
-        reset_db(args.db) # reset db if cli options requires it. 
-    args.db.parent.mkdir(parents=True, exist_ok=True) 
+    if args.reset:
+        reset_db(args.db)
+    args.db.parent.mkdir(parents=True, exist_ok=True)
 
     repo = init_repo(args.db, TABLES) 
     configs = make_configs(repo) 
 
-    n_failed = 0 
-    for name in args.sources: 
-        result = ETLPipeline(configs[name]).run(interval, refresh_raw=args.refresh_raw) 
-        print(result) 
-        n_failed += result.error is not None 
-    return 1 if n_failed else 0 
+    n_fails = 0
+    for s in args.sources:
+        result = ETLPipeline(configs[s]).run(interval, refresh_raw=args.refresh_raw) 
+        print(result)
+        n_fails += result.error is not None
+    return 1 if n_fails else 0 
+
 
 
 if __name__ == "__main__":

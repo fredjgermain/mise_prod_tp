@@ -25,3 +25,4 @@ dependencies:
       - pytest
       - ipykernel
       - python-dotenv
+      - tyro # for cli parsing 
