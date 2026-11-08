@@ -7,6 +7,8 @@ __pycache__/
 .pytest_cache/
 
 data/
+artifacts/
+
 
 env_issues.md
 *.ipynb
@@ -17,3 +19,4 @@ brainstorm.md
 note.md
 todo.md
 issues.md
+notes/

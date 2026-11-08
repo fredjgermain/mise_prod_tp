@@ -6,7 +6,7 @@ from pathlib import Path
 import common.domain.weather as weather 
 import common.domain.taxi as taxi 
 import common.domain.holiday as holiday 
-from common.utils import split, schema_validations 
+from common.utils import split_dataset, schema_validations 
 
 from common.infra.local_repository import LocalRepository 
 
@@ -14,11 +14,6 @@ from common.infra.local_repository import LocalRepository
 a = "2026-08-05" 
 b = "2026-08-12" 
 
-
-interval = P.closed( 
-    pd.Timestamp(a), 
-    pd.Timestamp(b), 
-) 
 
 interval = P.closed( 
     pd.Timestamp(a), 

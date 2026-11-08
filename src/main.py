@@ -1,166 +1,111 @@
-import pandas as pd 
-import pandera.pandas as pa 
-import portion as P 
-from portion import Interval 
-from pathlib import Path 
+''' 
+TODO 
 
-from sqlalchemy import column as c 
-from datetime import datetime 
-import sqlite3, pandas as pd 
-
-import src.common.domain.weather as weather 
-import src.common.domain.taxi as taxi 
-import src.common.domain.holiday as holiday 
-import src.etl.app.quarantine as quarantine 
-import src.etl.app.report as report
-
-from src.etl.app.pipeline import ETLConfig, ETLPipeline 
-from src.common.infra.local_repository import LocalRepository 
+Test parsing cli arguments and type conversion for cli arguments using json.load(v)? 
+''' 
+import json
+import sys
+import argparse
 
 
+def parse_cli_options() -> dict:
+    def parse_value(value):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return value
 
-a = "2025-04-01"
-b = "2026-08-05"
+    unknown = sys.argv[1:]
+    config = {}
 
-interval = P.closed( 
-    pd.Timestamp(a), 
-    pd.Timestamp(b), 
-) 
+    for i in range(0, len(unknown), 2):
+        key = unknown[i].lstrip("-")
+        value = unknown[i + 1] if i + 1 < len(unknown) else None
 
-DB_PATH = Path(__file__).parent.parent / "data" / "local.db"   # tp/data/local.db
-# TABLE = "raw_weather"
-
-# 0. fresh start, so the counts below are deterministic
-DB_PATH.unlink(missing_ok=True)
-repo = LocalRepository(str(DB_PATH))
-
-# repo = LocalRepository(str(DB_PATH), 
-#     primary_keys={
-#         # weather 
-#         # weather.RAW_TABLE: [weather.TIME_FIELD], 
-#         # weather.CURATED_TABLE: [weather.TIME_FIELD], 
-
-#         # # taxi 
-#         # taxi.RAW_TABLE: [taxi.TIME_FIELD], 
-#         # taxi.CURATED_TABLE: [taxi.TIME_FIELD], 
-
-#         # # holiday 
-#         # holiday.RAW_TABLE: [holiday.TIME_FIELD], 
-#         # holiday.CURATED_TABLE: [holiday.TIME_FIELD], 
-
-#         # quarantine
-#         #QUARANTINE_TABLE: [QUARANTINE_PK], 
-#     }) 
+        config[key] = parse_value(value) if value is not None else None
+    return config 
 
 
-# initialize each table in repository 
-repo.create_table(weather.RAW_TABLE, weather.WeatherRawSchema, [weather.TIME_FIELD])
-repo.create_table(weather.CURATED_TABLE, weather.WeatherCuratedSchema, [weather.TIME_FIELD])
+def parse_cli_options(argv: list[str] | None = None) -> dict:
+    '''["--start", "2025-04-01", "--flag", "--n", "5"] -> {"start": "2025-04-01", "flag": None, "n": 5}'''
+    def parse_value(value: str):
+        try:
+            return json.loads(value)          # "5" -> 5, "0.3" -> 0.3, "true" -> True
+        except json.JSONDecodeError:
+            return value                      # "2025-04-01" and other text stay strings
 
-repo.create_table(taxi.RAW_TABLE, taxi.TaxiRawSchema, [taxi.TIME_FIELD])
-repo.create_table(taxi.CURATED_TABLE, taxi.TaxiCuratedSchema, [taxi.TIME_FIELD])
+    tokens = sys.argv[1:] if argv is None else argv
+    config = {}
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if not token.startswith("--"):
+            raise SystemExit(f"value '{token}' has no --option before it")
+        key = token.removeprefix("--")
 
-repo.create_table(holiday.RAW_TABLE, holiday.HolidayRawSchema, [holiday.TIME_FIELD])
-repo.create_table(holiday.CURATED_TABLE, holiday.HolidayCuratedSchema, [holiday.TIME_FIELD]) 
-
-repo.create_table(quarantine.QUARANTINE_TABLE, quarantine.QuarantineSchema, [quarantine.QUARANTINE_PK]) 
-repo.create_table(report.REPORT_TABLE, report.ETLReportSchema, [report.REPORT_PK]) 
+        has_value = i + 1 < len(tokens) and not tokens[i + 1].startswith("--")
+        config[key] = parse_value(tokens[i + 1]) if has_value else None
+        i += 2 if has_value else 1
+    return config
 
 
 
-weather_config = ETLConfig( 
-    pipeline_name=weather.PIPELINE_NAME, 
-    time_field=weather.TIME_FIELD, 
-    time_delta=weather.TIME_DELTA, 
-    raw_table=weather.RAW_TABLE, 
-    raw_schema=weather.WeatherRawSchema, 
-    curated_table=weather.CURATED_TABLE, 
-    curated_schema=weather.WeatherCuratedSchema, 
-    quarantine_table=quarantine.QUARANTINE_TABLE, 
-    report_table=report.REPORT_TABLE, 
-    repo=repo, 
-    fetcher=weather.weather_fetcher, 
-    transformer=weather.weather_transformer, 
-    )
+def main():
+    print(parse_cli_options())
+    # parser = argparse.ArgumentParser() 
+    # args, extra = parser.parse_known_args()          # extra = ['--key1', 'value1', '--key2', 'value2']
 
-taxi_config = ETLConfig( 
-    pipeline_name=taxi.PIPELINE_NAME, 
-    time_field=taxi.TIME_FIELD, 
-    time_delta=taxi.TIME_DELTA, 
-    raw_table=taxi.RAW_TABLE, 
-    raw_schema=taxi.TaxiRawSchema, 
-    curated_table=taxi.CURATED_TABLE, 
-    curated_schema=taxi.TaxiCuratedSchema, 
-    quarantine_table=quarantine.QUARANTINE_TABLE, 
-    report_table=report.REPORT_TABLE, 
-    repo=repo, 
-    fetcher=taxi.taxi_fetcher, 
-    transformer=taxi.taxi_transformer, 
-    )
+    # def pairs_to_dict(tokens: list[str]) -> dict[str, str]:
+    #     if len(tokens) % 2 or not all(t.startswith("--") for t in tokens[::2]):
+    #         raise SystemExit(f"expected --key value pairs, got {tokens}")
+    #     return {k.removeprefix("--").replace("-", "_"): v for k, v in zip(tokens[::2], tokens[1::2])}
 
-holiday_config = ETLConfig(
-    pipeline_name=holiday.PIPELINE_NAME, 
-    time_field=holiday.TIME_FIELD, 
-    time_delta=holiday.TIME_DELTA, 
-    raw_table=holiday.RAW_TABLE, 
-    raw_schema=holiday.HolidayRawSchema, 
-    curated_table=holiday.CURATED_TABLE, 
-    curated_schema=holiday.HolidayCuratedSchema, 
-    quarantine_table=quarantine.QUARANTINE_TABLE, 
-    report_table=report.REPORT_TABLE, 
-    repo=repo, 
-    fetcher=holiday.holiday_fetcher, 
-    transformer=holiday.holiday_transformer, 
-)
+    # overrides = pairs_to_dict(extra)                 # {'key1': 'value1', 'key2': 'value2'}
 
 
-configs = [weather_config, taxi_config, holiday_config]
-# configs = [holiday_config] 
-for config in configs: 
-    etl = ETLPipeline(config) 
-    report = etl.run(interval) 
-    print(report)
+if __name__ == "__main__": 
+    sys.exit(main()) 
 
 
 
+# def cli_options_to_dict() -> dict:
+#     '''takes options from cli command, returns dictionary {<opt>:value pairs}''' 
+#     options = sys.argv[1:]
+#     result = dict(zip(options[::2], options[1::2]))
+    
+#     result = {
+#         key.lstrip("-"): parse_value(value)
+#         for key, value in result.items()
+#     }
 
-# etl = ETLPipeline(weather_config) 
-# etl._init_context(interval, False) 
-
-# print(f"[Running - {etl.config.pipeline_name}]") 
-# try:
-#     # extraction
-#     ext = etl._extraction() 
-
-#     # introduce invalid data point 
-#     ext.loc[0, 'snow'] = -10
-
-#     print(f"[Extraction - {ext.shape}, target table {etl.config.raw_table}]") 
-
-#     # transformation 
-#     trf = etl._transformation(ext) 
-#     print(f"[Transformation - {trf.shape}]") 
-
-#     # loading 
-#     print(f"[Loading - target table {etl.config.curated_table}]") 
-#     etl._loading(trf) 
-#     print(f"[Complete]") 
-
-# except ETLError as e: # 
-#     etl.context.error = e 
-#     print(f"[ETL error] {e}") 
-#     # log( pipeline error ... ) 
-
-# rep = etl._make_report(etl.config, etl.context) 
-# etl._save_report(rep) 
-# #print(rep) 
+#     return result
 
 
+# def main(): 
+#     print(parse_cli_options()) 
+#     # unknown = sys.argv[1:]
+#     # config = {}
 
-# # payload = ext.loc[invalids.index].to_dict('records') 
-# # # ' '.join(f"{k}:{v}") for k,v in row 
-# # error = [ f"{row['error_type']}:{row['check']} at column {row['column']}"  for row in invalids[['error_type', 'check', 'column',]].to_dict('records') ] 
-# # print(error) 
-# # qs = pd.DataFrame({'payload':payload, 'error':error})
-# # qs['run_id'] = 
-# # print(qs)
+#     # for i in range(0, len(unknown), 2):
+#     #     key = unknown[i].lstrip("-")
+#     #     value = unknown[i + 1] if i + 1 < len(unknown) else None
+
+#     #     config[key] = parse_value(value) if value is not None else None
+
+#     # print(config)
+
+
+# def main():
+#     parser = argparse.ArgumentParser()
+
+#     args, unknown = parser.parse_known_args()
+
+#     config = {}
+
+
+#     for key, value in zip(unknown[::2], unknown[1::2]):
+#         config[key.lstrip("-")] = value
+
+#     print(config)
+#     print(args)
+

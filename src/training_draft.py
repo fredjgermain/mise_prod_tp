@@ -10,7 +10,7 @@ from xgboost import XGBRegressor
 import common.domain.weather as weather 
 import common.domain.taxi as taxi 
 import common.domain.holiday as holiday 
-from common.utils import split, schema_validations 
+from common.utils import split_dataset, schema_validations 
 
 from common.infra.local_repository import LocalRepository 
 
@@ -62,7 +62,7 @@ for source, schema, wrangler in [taxi_config, weather_config, holiday_config]:
 # split 1 year before the end of the dataset. (testset contains 1 year of datapoints) 
 last = featured["date"].max() 
 SPLIT_TIME = (last - pd.DateOffset(years=1)).normalize()    # midnight, one year before the end 
-train, test = split(featured, SPLIT_TIME) 
+train, test = split_dataset(featured, SPLIT_TIME) 
 
 LJUNG_BOX_LAG = 24  # a day of hourly residuals: catches leftover daily seasonality
 

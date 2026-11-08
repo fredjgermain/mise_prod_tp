@@ -1,11 +1,13 @@
+import sys
+import json
+
 import pandas as pd
 from datetime import datetime
-
-import pandas as pd 
 import pandera.pandas as pa 
 
 
-def split(featured: pd.DataFrame, split_time: datetime) -> tuple[pd.DataFrame, pd.DataFrame]:
+
+def split_dataset(featured: pd.DataFrame, split_time: datetime) -> tuple[pd.DataFrame, pd.DataFrame]:
     '''
     Split an already-featured frame at split_time.
 
@@ -29,3 +31,28 @@ def schema_validations(data:pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd
         df = cases[['index', 'column', 'check']].reset_index(drop=True)
         df['error_type'] = pa.errors.SchemaErrors.__name__
         return df
+
+
+def parse_cli_options(argv: list[str] | None = None) -> dict:
+    '''
+    Parse options from a cli, return cli options in a dict 
+    '''
+    def parse_value(value: str):
+        try:
+            return json.loads(value)          # "5" -> 5, "0.3" -> 0.3, "true" -> True
+        except json.JSONDecodeError:
+            return value                      # "2025-04-01" and other text stay strings
+
+    tokens = sys.argv[1:] if argv is None else argv
+    config = {}
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if not token.startswith("--"):
+            raise SystemExit(f"value '{token}' has no --option before it")
+        key = token.removeprefix("--")
+
+        has_value = i + 1 < len(tokens) and not tokens[i + 1].startswith("--")
+        config[key] = parse_value(tokens[i + 1]) if has_value else None
+        i += 2 if has_value else 1
+    return config

@@ -1,37 +1,31 @@
-import pandas as pd 
-from pathlib import Path 
-import portion as P 
-from portion import Interval
+import argparse
+import sys
 
-import common.domain.weather as weather 
-import common.domain.taxi as taxi 
-import common.domain.holiday as holiday 
-
-import etl.app.quarantine as quarantine 
+import common.domain.weather as weather
+import common.domain.taxi as taxi
+import common.domain.holiday as holiday
+import etl.app.quarantine as quarantine
 import etl.app.report as report
-from etl.app.pipeline import ETLConfig, ETLPipeline 
 
+from common.app.ports import IRepository
+from common.cli import add_db_arg, add_interval_args, interval_from_args
+from etl.app.pipeline import ETLConfig, ETLPipeline
 from init_db import init_repo, reset_db
 
 
-DB_PATH = Path(__file__).parent.parent / "data" / "local.db"   # tp/data/local.db 
+TABLES = [      # (table, schema, primary key): the create_table calls of the draft
+    (weather.RAW_TABLE, weather.WeatherRawSchema, [weather.TIME_FIELD]),
+    (weather.CURATED_TABLE, weather.WeatherCuratedSchema, [weather.TIME_FIELD]),
+    (taxi.RAW_TABLE, taxi.TaxiRawSchema, [taxi.TIME_FIELD]),
+    (taxi.CURATED_TABLE, taxi.TaxiCuratedSchema, [taxi.TIME_FIELD]),
+    (holiday.RAW_TABLE, holiday.HolidayRawSchema, [holiday.TIME_FIELD]),
+    (holiday.CURATED_TABLE, holiday.HolidayCuratedSchema, [holiday.TIME_FIELD]),
+    (quarantine.QUARANTINE_TABLE, quarantine.QuarantineSchema, [quarantine.QUARANTINE_PK]),
+    (report.REPORT_TABLE, report.ETLReportSchema, [report.REPORT_PK]),
+]
 
 
-def etl_orchestration(interval:Interval): 
-    repo_config = [ 
-        (weather.RAW_TABLE, weather.WeatherRawSchema, [weather.TIME_FIELD]), 
-        (weather.CURATED_TABLE, weather.WeatherCuratedSchema, [weather.TIME_FIELD]), 
-        (taxi.RAW_TABLE, taxi.TaxiRawSchema, [taxi.TIME_FIELD]), 
-        (taxi.CURATED_TABLE, taxi.TaxiCuratedSchema, [taxi.TIME_FIELD]), 
-        (holiday.RAW_TABLE, holiday.HolidayRawSchema, [holiday.TIME_FIELD]), 
-        (holiday.CURATED_TABLE, holiday.HolidayCuratedSchema, [holiday.TIME_FIELD]), 
-        (quarantine.QUARANTINE_TABLE, quarantine.QuarantineSchema, [quarantine.QUARANTINE_PK]), 
-        (report.REPORT_TABLE, report.ETLReportSchema, [report.REPORT_PK]), 
-    ] 
-
-    # Creates .db and its tables if they don't already exists, but does not override existing data. 
-    repo = init_repo(DB_PATH, repo_config) 
-
+def make_configs(repo: IRepository) -> dict[str, ETLConfig]:
     weather_config = ETLConfig( 
         pipeline_name=weather.PIPELINE_NAME, 
         time_field=weather.TIME_FIELD, 
@@ -77,24 +71,42 @@ def etl_orchestration(interval:Interval):
         transformer=holiday.holiday_transformer, 
     )
 
-    # runs an etl pipeline, 1 for each source of data. 
-    configs = [weather_config, taxi_config, holiday_config]
-    for config in configs: 
-        etl = ETLPipeline(config) 
-        print(f"\n == Pipeline: {config.pipeline_name} == ") 
-        rp = etl.run(interval) 
-        print(f"Report:\n{rp}") 
+    return {"weather": weather_config, "taxi": taxi_config, "holiday": holiday_config}
 
 
+SOURCES = ["weather", "taxi", "holiday"]
 
-a = "2025-04-01"
-b = "2026-08-05"
+def parse_args(argv: list[str] | None = None) -> tuple[argparse.ArgumentParser, argparse.Namespace]:
+    parser = argparse.ArgumentParser(description="Run the ETL pipelines over a time interval.")
+    add_interval_args(parser)
+    parser.add_argument("--sources", nargs="+", choices=SOURCES, default=SOURCES,
+                        help="pipelines to run, in this order (default: all)")
+    parser.add_argument("--reset", action="store_true",
+                        help="delete the database first: every table, quarantine and reports included")
+    parser.add_argument("--refresh-raw", action="store_true",
+                        help="refreshes and override raw datasets.")
+    add_db_arg(parser) 
+    return parser, parser.parse_args(argv)
 
-interval = P.closed( 
-    pd.Timestamp(a), 
-    pd.Timestamp(b), 
-) 
 
-reset_db(DB_PATH) 
-etl_orchestration(interval)
+def main(argv: list[str] | None = None) -> int:
+    parser, args = parse_args(argv)
+    interval = interval_from_args(parser, args)
 
+    if args.reset: 
+        reset_db(args.db) # reset db if cli options requires it. 
+    args.db.parent.mkdir(parents=True, exist_ok=True) 
+
+    repo = init_repo(args.db, TABLES) 
+    configs = make_configs(repo) 
+
+    n_failed = 0 
+    for name in args.sources: 
+        result = ETLPipeline(configs[name]).run(interval, refresh_raw=args.refresh_raw) 
+        print(result) 
+        n_failed += result.error is not None 
+    return 1 if n_failed else 0 
+
+
+if __name__ == "__main__":
+    sys.exit(main())
