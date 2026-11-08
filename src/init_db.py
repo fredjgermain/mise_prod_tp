@@ -1,15 +1,10 @@
 from pathlib import Path 
 
-import common.domain.weather as weather 
-import common.domain.taxi as taxi 
-import common.domain.holiday as holiday 
-import etl.app.quarantine as quarantine 
-import etl.app.report as report 
-
 from common.app.ports import IRepository 
 from common.infra.local_repository import LocalRepository 
 
 
+DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "local.db"     # tp/data/local.db
 
 def reset_db(db_path:Path): 
     db_path.unlink(missing_ok=True) 

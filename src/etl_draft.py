@@ -7,9 +7,9 @@ import common.domain.weather as weather
 import common.domain.taxi as taxi 
 import common.domain.holiday as holiday 
 
-import etl.app.quarantine as quarantine 
-import etl.app.report as report
-from etl.app.pipeline import ETLConfig, ETLPipeline 
+import etl.quarantine as quarantine 
+import etl.report as report
+from etl.pipeline import ETLConfig, ETLPipeline 
 
 from init_db import init_repo, reset_db
 

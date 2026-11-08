@@ -1,21 +1,17 @@
-import argparse
 import sys
-
 from datetime import datetime
 from pathlib import Path 
 from dataclasses import dataclass, field, asdict
 import portion as P
 from portion import Interval
-
-import common.domain.configs as domain_config
-import etl.app.quarantine as quarantine
-import etl.app.report as report
-
-from common.app.ports import IRepository 
-from common.cli import add_db_arg, add_interval_args, interval_from_args, DEFAULT_DB 
-from etl.app.pipeline import ETLConfig, ETLPipeline 
-from init_db import init_repo, reset_db 
 import tyro 
+
+import common.domain.configs as domain_config 
+from common.app.ports import IRepository 
+import etl.quarantine as quarantine
+import etl.report as report
+from etl.pipeline import ETLConfig, ETLPipeline 
+from init_db import init_repo, reset_db, DEFAULT_DB 
 
 
 WEATHER = domain_config.WEATHER_CONFIG 

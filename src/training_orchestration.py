@@ -1,23 +1,22 @@
-import argparse
 import json
 import sys
-from pathlib import Path
-from datetime import datetime
-from dataclasses import dataclass, field
-import tyro
-
 import joblib                                   # installed with scikit-learn
 import numpy as np
 import pandas as pd
+from pathlib import Path
+from dataclasses import dataclass, field
+from datetime import datetime
+import tyro
+
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from xgboost import XGBRegressor
 
-from common.cli import add_db_arg, date_arg, DEFAULT_DB
 from common.features import load_featured
 from common.app.ports import IRepository
 from common.infra.local_repository import LocalRepository
-from common.utils import split_dataset
+from common.utils import split_dataset 
+from init_db import DEFAULT_DB 
 
 TARGET, PRED, TIME = "Y", "Y_pred", "time"
 LJUNG_BOX_LAG = 24                              # unchanged
@@ -38,9 +37,9 @@ MODEL_OUTPUT = Path(__file__).parent.parent / "artifacts" / "model.joblib"
 METRIC_OUTPUT = Path(__file__).parent.parent / "artifacts" / "metrics.json"
 
 
-def evaluate(model: XGBRegressor, test: pd.DataFrame, features: list[str]) -> dict:
-    predicted = test[[TIME, TARGET]].copy()
-    predicted[PRED] = model.predict(test[features])
+def evaluate(model: XGBRegressor, testset: pd.DataFrame, features: list[str]) -> dict:
+    predicted = testset[[TIME, TARGET]].copy()
+    predicted[PRED] = model.predict(testset[features])
     residuals = predicted[TARGET] - predicted[PRED]
 
     mae = mean_absolute_error(predicted[TARGET], predicted[PRED])
