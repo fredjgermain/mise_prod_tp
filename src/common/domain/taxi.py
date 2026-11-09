@@ -221,10 +221,26 @@ def taxi_features(_df:pd.DataFrame) -> pd.DataFrame:
 LAG_LENGTH = 168 
 
 def taxi_forecast(interval: Interval) -> pd.DataFrame:
-    ''' 
-    Returns a placeholding dataframe for forecasted values. 
-    Use TaxiCuratedSchema to build the placeholding dataframe.  
     '''
-    return pd.DataFrame() 
+    Placeholder rows for the hours to forecast: one row per hour of `interval`,
+    with the columns and dtypes of TaxiCuratedSchema. Y holds the schema default (0) until predicted.
+    '''
+    schema = TaxiCuratedSchema.to_schema()
+
+    if interval.empty:
+        hours = pd.DatetimeIndex([], dtype="datetime64[ns]")
+    else:
+        hours = pd.date_range(
+            start=pd.Timestamp(interval.lower).ceil(TIME_DELTA),
+            end=pd.Timestamp(interval.upper).floor(TIME_DELTA),
+            freq=TIME_DELTA,
+        )
+        hours = hours[[h in interval for h in hours]]      # respects open bounds and unions of intervals
+
+    df = pd.DataFrame({TIME_FIELD: hours})
+    for name, column in schema.columns.items():            # every non-time column, at its default and dtype
+        if name != TIME_FIELD:
+            df[name] = pd.Series(column.default, index=df.index, dtype=column.dtype.type)
+    return df
 
 

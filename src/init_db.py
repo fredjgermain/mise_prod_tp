@@ -4,7 +4,7 @@ from common.app.ports import IRepository
 from common.infra.local_repository import LocalRepository 
 
 
-DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "local.db"     # tp/data/local.db
+DEFAULT_DB = Path(__file__).parent.parent / "data" / "local.db"     # tp/data/local.db
 
 def reset_db(db_path:Path): 
     db_path.unlink(missing_ok=True) 

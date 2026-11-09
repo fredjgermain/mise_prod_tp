@@ -33,26 +33,26 @@ def schema_validations(data:pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd
         return df
 
 
-def parse_cli_options(argv: list[str] | None = None) -> dict:
-    '''
-    Parse options from a cli, return cli options in a dict 
-    '''
-    def parse_value(value: str):
-        try:
-            return json.loads(value)          # "5" -> 5, "0.3" -> 0.3, "true" -> True
-        except json.JSONDecodeError:
-            return value                      # "2025-04-01" and other text stay strings
+# def parse_cli_options(argv: list[str] | None = None) -> dict:
+#     '''
+#     Parse options from a cli, return cli options in a dict 
+#     '''
+#     def parse_value(value: str):
+#         try:
+#             return json.loads(value)          # "5" -> 5, "0.3" -> 0.3, "true" -> True
+#         except json.JSONDecodeError:
+#             return value                      # "2025-04-01" and other text stay strings
 
-    tokens = sys.argv[1:] if argv is None else argv
-    config = {}
-    i = 0
-    while i < len(tokens):
-        token = tokens[i]
-        if not token.startswith("--"):
-            raise SystemExit(f"value '{token}' has no --option before it")
-        key = token.removeprefix("--")
+#     tokens = sys.argv[1:] if argv is None else argv
+#     config = {}
+#     i = 0
+#     while i < len(tokens):
+#         token = tokens[i]
+#         if not token.startswith("--"):
+#             raise SystemExit(f"value '{token}' has no --option before it")
+#         key = token.removeprefix("--")
 
-        has_value = i + 1 < len(tokens) and not tokens[i + 1].startswith("--")
-        config[key] = parse_value(tokens[i + 1]) if has_value else None
-        i += 2 if has_value else 1
-    return config
+#         has_value = i + 1 < len(tokens) and not tokens[i + 1].startswith("--")
+#         config[key] = parse_value(tokens[i + 1]) if has_value else None
+#         i += 2 if has_value else 1
+#     return config

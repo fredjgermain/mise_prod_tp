@@ -5,7 +5,7 @@ from pathlib import Path
 import common.domain.weather as weather 
 import common.domain.taxi as taxi 
 import common.domain.holiday as holiday 
-from common.utils import split_dataset, schema_validations 
+from common.utils import schema_validations 
 
 from common.infra.local_repository import LocalRepository 
 
