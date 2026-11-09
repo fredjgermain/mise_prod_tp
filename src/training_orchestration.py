@@ -12,9 +12,9 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from xgboost import XGBRegressor
 
-from common.features import load_featured
-from common.app.ports import IRepository
-from common.infra.local_repository import LocalRepository
+from common.features import load_featured 
+from common.app.ports import IRepository 
+from common.infra.local_repository import LocalRepository 
 from common.utils import split_dataset 
 from init_db import DEFAULT_DB 
 

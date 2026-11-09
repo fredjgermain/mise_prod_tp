@@ -91,8 +91,6 @@ df = pd.merge(tdf, futures, on='date', how='outer')
 print(df) 
 
 
-import numpy as np
-
 WINDOW = 14 * 24 + 1        # longest feature window: rolling_14d on Y.shift(1)
 
 
@@ -105,6 +103,7 @@ def predict_recursive(model: XGBRegressor, completed: pd.DataFrame, exog: pd.Dat
     '''
     series = completed.copy()
     for i in series.index[series[taxi.TIME_FIELD] > last]:
+        print(i)
         window = series.iloc[i - WINDOW : i + 1]                 # the history row i needs, plus row i
         row = taxi.taxi_features(window).tail(1)                 # features of row i only
         row = row.merge(exog, on="date", how="left")
@@ -120,20 +119,20 @@ print(result)
 
 
 
-cutoff = pd.Timestamp("2026-08-31 23:00")                 # pretend the data stops here
-history = curated[curated["date"] <= cutoff]
-actual = curated[curated["date"] > cutoff]
+# cutoff = pd.Timestamp("2026-08-31 23:00")                 # pretend the data stops here
+# history = curated[curated["date"] <= cutoff]
+# actual = curated[curated["date"] > cutoff]
 
-backtest_interval = P.openclosed(cutoff, actual["date"].max())
-placeholders = taxi.taxi_forecast(backtest_interval)
-completed = pd.concat([history, placeholders], ignore_index=True)
+# backtest_interval = P.openclosed(cutoff, actual["date"].max())
+# placeholders = taxi.taxi_forecast(backtest_interval)
+# completed = pd.concat([history, placeholders], ignore_index=True)
 
-exog = fetch_forecast(backtest_interval)
-predicted = predict_recursive(model, completed, exog, features, cutoff)
+# exog = fetch_forecast(backtest_interval)
+# predicted = predict_recursive(model, completed, exog, features, cutoff)
 
-compared = actual[["date", "Y"]].merge(predicted[["date", "Y"]], on="date", suffixes=("", "_pred"))
-print("recursive MAE:", mean_absolute_error(compared["Y"], compared["Y_pred"]),
-      "R2:", r2_score(compared["Y"], compared["Y_pred"]))
+# compared = actual[["date", "Y"]].merge(predicted[["date", "Y"]], on="date", suffixes=("", "_pred"))
+# print("recursive MAE:", mean_absolute_error(compared["Y"], compared["Y_pred"]),
+#       "R2:", r2_score(compared["Y"], compared["Y_pred"]))
 
 
 #X = future.reindex(columns=features, fill_value=0)    # same columns, same order; missing ones (e.g. holidays) set to 0
