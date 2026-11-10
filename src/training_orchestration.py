@@ -1,25 +1,20 @@
-import json
 import sys
-import joblib                                   # installed with scikit-learn
-import numpy as np
+import json
+import joblib
 import pandas as pd
 from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime
 import tyro
 
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from statsmodels.stats.diagnostic import acorr_ljungbox
-from xgboost import XGBRegressor
+import common.domain.weather as weather
+import common.domain.taxi as taxi
+import common.domain.holiday as holiday
 
-from common.features import load_featured 
-from common.app.ports import IRepository 
+from training.pipeline import TrainerPipeline, TrainerConfig
 from common.infra.local_repository import LocalRepository 
-from common.utils import split_dataset 
 from init_db import DEFAULT_DB 
 
-TARGET, PRED, TIME = "Y", "Y_pred", "time"
-LJUNG_BOX_LAG = 24                              # unchanged
 
 # train 
 DEFAULT_PARAMS = {
@@ -36,35 +31,11 @@ DEFAULT_PARAMS = {
 MODEL_OUTPUT = Path(__file__).parent.parent / "artifacts" / "model.joblib"
 METRIC_OUTPUT = Path(__file__).parent.parent / "artifacts" / "metrics.json"
 
-
-def evaluate(model: XGBRegressor, testset: pd.DataFrame, features: list[str]) -> dict:
-    predicted = testset[[TIME, TARGET]].copy()
-    predicted[PRED] = model.predict(testset[features])
-    residuals = predicted[TARGET] - predicted[PRED]
-
-    mae = mean_absolute_error(predicted[TARGET], predicted[PRED])
-    rmse = np.sqrt(mean_squared_error(predicted[TARGET], predicted[PRED]))
-    mean_y = predicted[TARGET].mean()
-    metrics = {
-        "n": len(predicted),
-        "mae": float(mae),
-        "rmse": float(rmse),
-        # Scaled by mean demand, so the error stays comparable as ridership drifts.
-        "mae_pct": float(mae / mean_y),
-        "rmse_pct": float(rmse / mean_y),
-        "r2": float(r2_score(predicted[TARGET], predicted[PRED])),
-        "residual_mean": float(residuals.mean()),
-        "residual_std": float(residuals.std()),
-        "residual_min": float(residuals.min()),
-        "residual_max": float(residuals.max()),
-    }
-
-
-    # Autocorrelation left in the residuals means predictable structure the model missed.
-    if len(residuals) > LJUNG_BOX_LAG:
-        lb = acorr_ljungbox(residuals, lags=[LJUNG_BOX_LAG], return_df=True)
-        metrics[f"ljung_box_p_lag{LJUNG_BOX_LAG}"] = float(lb["lb_pvalue"].iloc[0])
-    return metrics
+FEATURE_SOURCES = [
+    (taxi.CURATED_TABLE, taxi.TaxiCuratedSchema, taxi.taxi_features),
+    (weather.CURATED_TABLE, weather.WeatherCuratedSchema, weather.weather_features),
+    (holiday.CURATED_TABLE, holiday.HolidayCuratedSchema, holiday.holiday_features),
+]
 
 
 @dataclass
@@ -79,50 +50,39 @@ class TrainCliDto:
     db: Path = DEFAULT_DB                                   # from common.cli
 
 
-def prep_data(repo:IRepository, start, end, test_years, split):
-    featured = load_featured(repo)
-    if start is not None:
-        featured = featured[featured[TIME] >= start]
-    if end is not None:
-        featured = featured[featured[TIME] <= end]
-
-    last = featured["date"].max()
-    split = split or (last - pd.DateOffset(years=test_years)).normalize()
-    train, test = split_dataset(featured, split) 
-    return train, test, split 
-
-
 
 def main(argv: list[str] | None = None) -> int: 
     args = tyro.cli(TrainCliDto) 
-
     print(args.db)
 
-    repo = LocalRepository(str(args.db))
-    start, end, split, test_years = args.start, args.end, args.split, args.test_years 
+    repo = LocalRepository(str(args.db)) 
+    config = TrainerConfig( 
+        start=args.start, end=args.end, split=args.split, test_years=args.test_years, 
 
-    # Features engineering and split 
-    trainset, testset, split_time = prep_data(repo, start, end, test_years, split) 
+        time_field='time', pred='Y_pred', target='Y', 
+        params=DEFAULT_PARAMS, sources=FEATURE_SOURCES, repo=repo) 
+    
+    trainer = TrainerPipeline(config) 
 
-    # ERROR IF TRAINSET OR TESTSET ARE EMPTY 
-    # Features first, over the whole history, then restrict: lags keep their real history.
-    if trainset.empty or testset.empty:
-        raise ValueError(f"split at {split_time} leaves train={len(trainset)} rows, test={len(testset)} rows")
+    # wrangling 
+    trainer.wrangle_split() 
 
-    # Training -----------------
-    features = [c for c in trainset.columns if c not in [TARGET, TIME, "date"]]
-    params = DEFAULT_PARAMS | dict(args.param)
-    model = XGBRegressor(**params).fit(trainset[features], trainset[TARGET])
-
+    # training
+    model = trainer.train() 
     # store model 
     if MODEL_OUTPUT: 
         MODEL_OUTPUT.parent.mkdir(parents=True, exist_ok=True) 
-        joblib.dump({"model": model, "features": features, "params": params, 
-                     "split_time": args.split}, MODEL_OUTPUT) 
+        joblib.dump({
+            "model": model, 
+            "features": trainer.context.features, 
+            "params": trainer.config.params, 
+            "split_time": trainer.config.split}, MODEL_OUTPUT) 
 
-    # Evaluation ---------------
-    metrics = evaluate(model, testset, features) | {
-        "split_time": split_time.isoformat(), "n_train": len(trainset), "params": params,
+    # evaluation 
+    metrics = trainer.eval() | {
+        "split_time": trainer.config.split.isoformat(), 
+        "n_train": len(trainer.context.trainset), 
+        "params": trainer.config.params,
     }
     print(json.dumps(metrics, indent=2))
 
@@ -130,10 +90,18 @@ def main(argv: list[str] | None = None) -> int:
     if METRIC_OUTPUT: 
         METRIC_OUTPUT.parent.mkdir(parents=True, exist_ok=True) 
         METRIC_OUTPUT.write_text(json.dumps(metrics, indent=2)) 
+
+
+    print(metrics) 
     return 0 
 
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+
+
+
 

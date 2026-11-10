@@ -3,9 +3,9 @@ from datetime import datetime
 from portion import Interval
 
 
-# change to dataclass for convenience ?
-@dataclass
-class ETLContext:
+# change to dataclass for convenience ? 
+@dataclass 
+class ETLContext: 
     run_id:str 
 
     interval:Interval 
