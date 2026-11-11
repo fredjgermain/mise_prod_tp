@@ -11,6 +11,8 @@ from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder
 
 
+
+
 # TIME FIELDS -----------------------------------------------------------------
 TIME_FIELD = 'date' 
 TIME_DELTA = '1D' 
@@ -74,6 +76,16 @@ def clean_string(text:str):
     return text
 
 
+
+HOLIDAY_YEARS = range(2020, 2031)       # several years, so every "(observed)" variant appears 
+ALL_HOLIDAYS = sorted({clean_string(n) for n in holidays.US(years=HOLIDAY_YEARS).values()} 
+                      | {clean_string("New Year's Eve")}) 
+OneHotEncoder(categories=[[""] + ALL_HOLIDAYS], drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int) 
+
+
+
+
+
 def holiday_fetcher(interval: Interval) -> pd.DataFrame:
     if interval.empty:
         return pd.DataFrame({'date': pd.Series(dtype='datetime64[ns]'), 'holiday': pd.Series(dtype=str)})
@@ -132,7 +144,7 @@ def holiday_features(_df:pd.DataFrame) -> pd.DataFrame:
 
 
 # FORECASTING -------------------------------------------------------------------
-def holiday_forecast(interval:Interval) -> pd.DataFrame:
+def holiday_future(interval:Interval) -> pd.DataFrame:
     '''
     holiday_fetcher can return realized and future values both. 
     '''

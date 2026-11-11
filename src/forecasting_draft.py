@@ -32,21 +32,21 @@ taxi_config = (
     taxi.CURATED_TABLE, 
     taxi.TaxiCuratedSchema, 
     taxi.taxi_features, 
-    taxi.taxi_forecast, 
+    taxi.taxi_future, 
 )
 
 weather_config = (
     weather.CURATED_TABLE, 
     weather.WeatherCuratedSchema, 
     weather.weather_features, 
-    weather.weather_forecast, 
+    weather.weather_future, 
 )
 
 holiday_config = ( 
     holiday.CURATED_TABLE, 
     holiday.HolidayCuratedSchema, 
     holiday.holiday_features, 
-    holiday.holiday_forecast 
+    holiday.holiday_future 
 )
 
 

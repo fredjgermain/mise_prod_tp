@@ -220,7 +220,7 @@ def taxi_features(_df:pd.DataFrame) -> pd.DataFrame:
 # FORECASTING --------------------------------------------------------------
 LAG_LENGTH = 168 
 
-def taxi_forecast(interval: Interval) -> pd.DataFrame:
+def taxi_future(interval: Interval) -> pd.DataFrame:
     '''
     Placeholder rows for the hours to forecast: one row per hour of `interval`,
     with the columns and dtypes of TaxiCuratedSchema. Y holds the schema default (0) until predicted.

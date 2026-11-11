@@ -209,7 +209,7 @@ def weather_features(_df:pd.DataFrame) -> pd.DataFrame:
 
 
 # FORECAST --------------------------------------------------------------------
-def weather_forecast(interval:Interval) -> pd.DataFrame: 
+def weather_future(interval:Interval) -> pd.DataFrame: 
     ''' 
     Return either realized or forecasted weather values for a given interval. 
     Past days come from the archive, as far as it has data (it lags a few days 

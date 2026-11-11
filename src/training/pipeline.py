@@ -1,10 +1,7 @@
 import uuid
 import numpy as np
 import pandas as pd
-from dataclasses import dataclass, field
-from datetime import datetime
-import pandera.pandas as pa
-from typing import Callable 
+from datetime import datetime 
 
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from statsmodels.stats.diagnostic import acorr_ljungbox
@@ -24,11 +21,11 @@ class TrainerPipeline:
         self.context = TrainerContext(run_id=str(uuid.uuid4())) 
 
 
-    def _load_featured(self, repo: IRepository) -> pd.DataFrame:
+    def _load_featured(self) -> pd.DataFrame:
         '''Read, validate and featurize each curated table, then merge them on the normalized "date".'''
         featured = pd.DataFrame()
         for table, schema, features in self.config.sources:
-            df = pd.DataFrame(repo.read(table))
+            df = pd.DataFrame(self.config.repo.read(table))
             df = df.sort_values("date").reset_index(drop=True) # SQL cannot guarantee sorting 
             invalids = schema_validations(df, schema)
             if not invalids.empty:
@@ -41,7 +38,7 @@ class TrainerPipeline:
         start, end = self.config.start, self.config.end 
         target, tf = self.config.target, self.config.time_field 
 
-        featured = self._load_featured(self.config.repo) 
+        featured = self._load_featured() 
         if self.config.start is not None: 
             featured = featured[featured[tf] >= start] 
         if end is not None: 
@@ -52,18 +49,18 @@ class TrainerPipeline:
         trainset, testset = split_dataset(featured, split) 
         features = [c for c in trainset.columns if c not in [target, tf, "date"]] 
 
-        # update context 
+        # update context and config 
         self.context.trainset = trainset 
         self.context.testset = testset 
         self.context.features = features 
-        self.split = split 
+        self.config.split = split 
 
 
     def train(self) -> XGBRegressor: 
         self.context.start_time = datetime.now() 
         trainset = self.context.trainset 
         if trainset.empty: 
-            raise ValueError(f"split at leaves train={len(trainset)} rows") # Raise training error 
+            raise ValueError(f"split at {self.config.split} leaves train={len(trainset)} rows") # Raise training error 
 
         X = trainset[self.context.features] 
         Y = trainset[self.config.target] 

@@ -53,7 +53,6 @@ class TrainCliDto:
 
 def main(argv: list[str] | None = None) -> int: 
     args = tyro.cli(TrainCliDto) 
-    print(args.db)
 
     repo = LocalRepository(str(args.db)) 
     config = TrainerConfig( 
@@ -82,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     metrics = trainer.eval() | {
         "split_time": trainer.config.split.isoformat(), 
         "n_train": len(trainer.context.trainset), 
-        "params": trainer.config.params,
+        "params": trainer.config.params, 
     }
     print(json.dumps(metrics, indent=2))
 
