@@ -55,8 +55,8 @@ def to_quarantine(data: pd.DataFrame, invalids: pd.DataFrame, run_id: str) -> pd
     )
 
 
-class ETLPipeline:
-    def __init__(self, config:ETLConfig):
+class ETLPipeline: 
+    def __init__(self, config:ETLConfig): 
         self.config = config 
         self.context = None 
 
@@ -68,28 +68,15 @@ class ETLPipeline:
 
 
     def run(self, interval:Interval, refresh_raw:bool = False): # force: replace raw with freshly fetched data. 
-        # init context 
         self._init_context(interval, refresh_raw) 
 
-        print(f"[Running - {self.config.pipeline_name}]") 
         try:
-            # extraction
-            ext = self._extraction() 
-            print(f"[Extraction - {ext.shape}, target table {self.config.raw_table}]") 
-
-            # transformation 
-            trf = self._transformation(ext) 
-            print(f"[Transformation - {trf.shape}]") 
-
-            # loading 
-            print(f"[Loading - target table {self.config.curated_table}]") 
+            raw = self._extraction() 
+            trf = self._transformation(raw) 
             self._loading(trf) 
-            print(f"[Complete]") 
         
         except ETLError as e: # 
             self.context.error = e 
-            print(f"[ETL error] {e}") 
-            # log( pipeline error ... ) 
     
         report = self._make_report(self.config, self.context) 
         self._save_report(report) 
@@ -100,8 +87,60 @@ class ETLPipeline:
         self.context = ETLContext( 
                 run_id=str(uuid.uuid4()), 
                 start_time=datetime.now(), 
-                interval=interval) 
+                interval=interval, 
+                refresh_raw=refresh_raw) 
 
+
+    def _raw_interval(self) -> Interval:
+        '''Time span already in the raw table, as [min, max]. Empty if there is no raw data yet.'''
+        table, tf = self.config.raw_table, self.config.time_field
+        rows = self.config.repo.read(table, columns=[tf]) if self.config.repo.has_table(table) else []
+        if not rows:
+            return P.empty()
+        times = [pd.Timestamp(r[tf]) for r in rows]
+        return P.closed(min(times), max(times))
+
+
+    def _read_raw(self, interval: Interval) -> pd.DataFrame:
+        '''Raw rows inside `interval`, sorted: old and newly fetched alike.'''
+        table, tf = self.config.raw_table, self.config.time_field
+        df = pd.DataFrame(self.config.repo.read(table))
+        if df.empty:
+            return df
+        df[tf] = pd.to_datetime(df[tf])
+        df = df[df[tf].apply(lambda t: t in interval)]
+        return df.sort_values(tf).reset_index(drop=True)
+
+
+
+
+    # def _extraction(self) -> pd.DataFrame: 
+    #     '''
+    #     finds missing interval (queried interval - raw interval) 
+    #     fetch and returns missing data points (including heading, tailing, mid intervals) 
+    #     '''
+    #     try:
+    #         table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval
+    #         rows = self.config.repo.read(table, columns=[time_field]) if self.config.repo.has_table(table) else []
+    #         if rows:
+    #             raw_time = [r[time_field] for r in rows]
+    #             raw_interval = P.closed(min(raw_time), max(raw_time))
+    #         else:
+    #             raw_interval = P.empty()     # no raw data yet 
+
+    #         self.context.fetch_interval = interval if self.context.refresh_raw else interval - raw_interval 
+
+    #         if not self.context.fetch_interval.empty: 
+    #             ftch = self.config.fetcher(self.context.fetch_interval) 
+    #             self.context.n_fetched = len(ftch) 
+    #             if not ftch.empty: 
+    #                 self.config.repo.upsert(self.config.raw_table, to_records(ftch)) 
+
+    #         raw = self._read_raw(interval) 
+    #         self.context.n_raw = len(raw) 
+    #         return raw 
+    #     except Exception as e: 
+    #         raise ExtractionError(table=table, interval=interval) from e 
 
 
     def _extraction(self) -> pd.DataFrame: 
@@ -109,24 +148,26 @@ class ETLPipeline:
         finds missing interval (queried interval - raw interval) 
         fetch and returns missing data points (including heading, tailing, mid intervals) 
         '''
-        # log( pipeline extraction ... ) 
-        # find missing time intervals. 
         try:
-            table, time_field, interval = self.config.raw_table, self.config.time_field, self.context.interval
-            rows = self.config.repo.read(table, columns=[time_field]) if self.config.repo.has_table(table) else []
-            if rows:
-                raw_time = [r[time_field] for r in rows]
-                raw_interval = P.closed(min(raw_time), max(raw_time))
-            else:
-                raw_interval = P.empty()     # no raw data yet
-            
-            # ! min, max are not enought if there are gaps between min and max. 
-            # ! how to capture all the gaps and make an intervals from them. 
-            self.context.missing_interval = interval - raw_interval 
+            table, interval = self.config.raw_table, self.context.interval 
+            # rows = self.config.repo.read(table, columns=[time_field]) if self.config.repo.has_table(table) else []
+            # if rows:
+            #     raw_time = [r[time_field] for r in rows]
+            #     raw_interval = P.closed(min(raw_time), max(raw_time))
+            # else:
+            #     raw_interval = P.empty()     # no raw data yet 
 
-            ext = self.config.fetcher(interval) 
-            self.config.repo.upsert(self.config.raw_table, to_records(ext)) 
-            return ext
+            self.context.fetch_interval = interval if self.context.refresh_raw else interval - self._raw_interval() 
+
+            if not self.context.fetch_interval.empty: 
+                ftch = self.config.fetcher(self.context.fetch_interval) 
+                self.context.n_fetched = len(ftch) 
+                if not ftch.empty: 
+                    self.config.repo.upsert(self.config.raw_table, to_records(ftch)) 
+
+            raw = self._read_raw(interval) 
+            self.context.n_raw = len(raw) 
+            return raw 
         except Exception as e: 
             raise ExtractionError(table=table, interval=interval) from e 
 
@@ -138,7 +179,9 @@ class ETLPipeline:
         pre-validate, transform, post-validate 
         returns transformed validated data and quarantined data 
         '''
-        # log( pipeline validation and transformation ... )  
+        # log( pipeline validation and transformation ... ) 
+        if raw.empty: 
+            return pd.DataFrame() 
 
         # pre validation 
         #invalids = self._validations(raw, self.config.raw_schema) 
@@ -176,9 +219,10 @@ class ETLPipeline:
             table = self.config.quarantine_table
             try:
                 self.config.repo.upsert(self.config.quarantine_table, to_records(quarantine)) # already wrapped 
+                self.context.n_quarantined = len(quarantine) 
             except Exception as e:
                 raise TransformationError('Quarantine of invalid rows failed', table=table) from e 
-            raise TransformationError('Validation errors, check quarantined rows', table=table, n_rows=len(quarantine)) 
+            raise TransformationError('Validation errors, check quarantined rows', table=table, n_rows=self.context.n_quarantined) 
 
 
 
@@ -187,10 +231,12 @@ class ETLPipeline:
         Load(upsert) curated data
         Upsert only affect newly fetch data, not the whole dataset. 
         '''
+        if data.empty:
+            return
         table = self.config.curated_table
         try:
-            self.config.repo.upsert(table, to_records(data)) 
-            # log( pipeline loaded n data to curated ) 
+            curated = self.config.repo.upsert(table, to_records(data)) 
+            self.context.n_curated = len(pd.DataFrame(curated)) 
         except Exception as e:
             raise LoadingError(table=table, n_rows=len(data)) from e 
 

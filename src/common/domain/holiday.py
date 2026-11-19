@@ -1,15 +1,14 @@
 import re 
 import pandas as pd 
 import holidays 
-from portion import Interval
+from portion import Interval 
 
 # For schema validation 
 import pandera.pandas as pa 
 from pandera.typing import Series 
 
-from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
-
+from sklearn.compose import ColumnTransformer 
+from sklearn.preprocessing import OneHotEncoder 
 
 
 
@@ -20,6 +19,20 @@ TIME_DELTA = '1D'
 RAW_TABLE = 'raw_holiday' 
 CURATED_TABLE = 'curated_holiday' 
 PIPELINE_NAME = 'holiday_pipeline' 
+
+
+def clean_string(text:str):
+    text = text.lower()
+    text = re.sub(r'[^a-z0-9\s]', ' ', text)
+    text = re.sub(r'\s+', '_', text)
+    text = text.strip('_')
+    return text
+
+
+# LIST ALL POSSIBLE HOLIDAYs BETWEEn 2020 to 2031 
+# helps with one-hot encoding per holiday 
+HOLIDAY_YEARS = range(2020, 2031)       # several years, so every "(observed)" variant appears 
+ALL_HOLIDAYS = sorted({clean_string(n) for n in holidays.US(years=HOLIDAY_YEARS).values()} | {clean_string("New Year's Eve")}) 
 
 
 # SCHEMA ----------------------------------------------------------------------
@@ -68,24 +81,6 @@ class HolidayCuratedSchema(pa.DataFrameModel):
 
 
 # FETCHER ---------------------------------------------------------------------  
-def clean_string(text:str):
-    text = text.lower()
-    text = re.sub(r'[^a-z0-9\s]', ' ', text)
-    text = re.sub(r'\s+', '_', text)
-    text = text.strip('_')
-    return text
-
-
-
-HOLIDAY_YEARS = range(2020, 2031)       # several years, so every "(observed)" variant appears 
-ALL_HOLIDAYS = sorted({clean_string(n) for n in holidays.US(years=HOLIDAY_YEARS).values()} 
-                      | {clean_string("New Year's Eve")}) 
-OneHotEncoder(categories=[[""] + ALL_HOLIDAYS], drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int) 
-
-
-
-
-
 def holiday_fetcher(interval: Interval) -> pd.DataFrame:
     if interval.empty:
         return pd.DataFrame({'date': pd.Series(dtype='datetime64[ns]'), 'holiday': pd.Series(dtype=str)})
@@ -131,7 +126,8 @@ def holiday_features(_df:pd.DataFrame) -> pd.DataFrame:
     encode = ColumnTransformer(
         [
             ("date", "passthrough", ["date"]),
-            ("holiday", OneHotEncoder(drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int), ["holiday"])
+            ('holiday', OneHotEncoder(categories=[[""] + ALL_HOLIDAYS], drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int) )
+            #("holiday", OneHotEncoder(drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int), ["holiday"])
         ],
         remainder="passthrough",
         verbose_feature_names_out=False, 

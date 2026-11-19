@@ -12,11 +12,12 @@ class ETLContext:
     start_time:datetime 
     end_time:datetime | None = None 
     
-    missing_interval:Interval | None = None 
+    fetch_interval:Interval | None = None 
 
     # force: replace raw with freshly fetched data. 
-    refresh_raw = False 
+    refresh_raw:bool = False 
 
+    n_fetched:int = 0 
     n_raw:int = 0 
     n_curated:int = 0 
     n_quarantined:int = 0 

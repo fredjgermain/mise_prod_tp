@@ -1,18 +1,18 @@
 
 # python src/etl_orchestration.py --start 2024-01-01 --end 2026-10-01
 
-import sys
-from datetime import datetime
+import sys 
+from datetime import datetime 
 from pathlib import Path 
-from dataclasses import dataclass, field, asdict
-import portion as P
-from portion import Interval
+from dataclasses import dataclass, field, asdict 
+import portion as P 
+from portion import Interval 
 import tyro 
 
 import common.domain.configs as domain_config 
 from common.app.ports import IRepository 
-import etl.quarantine as quarantine
-import etl.report as report
+import etl.quarantine as quarantine 
+import etl.report as report 
 from etl.pipeline import ETLConfig, ETLPipeline 
 from init_db import init_repo, reset_db, DEFAULT_DB 
 
@@ -43,11 +43,12 @@ def make_configs(repo: IRepository) -> dict[str, ETLConfig]:
 
     return {
         "weather": ETLConfig(**asdict(WEATHER), **common_config), 
-        "taxi": ETLConfig( **asdict(TAXI), **common_config), 
+        "taxi": ETLConfig(**asdict(TAXI), **common_config), 
         "holiday": ETLConfig( **asdict(HOLIDAY), **common_config)
     }
 
 SOURCES = ["weather", "taxi", "holiday"] 
+#SOURCES = ["weather"] 
 
 
 @dataclass 
