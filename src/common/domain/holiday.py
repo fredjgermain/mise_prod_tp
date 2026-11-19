@@ -126,7 +126,8 @@ def holiday_features(_df:pd.DataFrame) -> pd.DataFrame:
     encode = ColumnTransformer(
         [
             ("date", "passthrough", ["date"]),
-            ('holiday', OneHotEncoder(categories=[[""] + ALL_HOLIDAYS], drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int) )
+            ("holiday", OneHotEncoder(categories=[[""] + ALL_HOLIDAYS], drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int), ["holiday"]),
+            #('holiday', OneHotEncoder(categories=[[""] + ALL_HOLIDAYS], drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int) ), 
             #("holiday", OneHotEncoder(drop=[""], handle_unknown="ignore", sparse_output=False, dtype=int), ["holiday"])
         ],
         remainder="passthrough",
