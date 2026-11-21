@@ -227,6 +227,8 @@ def taxi_future(interval: Interval) -> pd.DataFrame:
     '''
     schema = TaxiCuratedSchema.to_schema()
 
+    print(interval)
+
     if interval.empty:
         hours = pd.DatetimeIndex([], dtype="datetime64[ns]")
     else:

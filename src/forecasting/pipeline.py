@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import portion as P
 
+
 from common.utils import schema_validations
 
 from forecasting.config import ForecastConfig
@@ -72,13 +73,13 @@ class ForecastPipeline:
         self._validate(completed, schema, f"{table} + placeholders")      # no gap, no overlap
 
         self.context.last = last
-        self.context.future_interval = future_interval
+        self.context.forecast_interval = future_interval
         self.context.completed = completed
 
 
     def load_exog(self) -> None:
         '''Weather and holiday features for every day of the future interval.'''
-        fi = self.context.future_interval
+        fi = self.context.forecast_interval
         days = P.closed(pd.Timestamp(fi.lower).normalize(), pd.Timestamp(fi.upper).normalize())
 
         exog = pd.DataFrame()

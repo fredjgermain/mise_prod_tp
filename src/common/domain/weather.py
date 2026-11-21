@@ -128,14 +128,25 @@ def weather_fetch_realized(start:str=None, end:str=None) -> pd.DataFrame:
 
 
 def weather_fetch_forecast(forecast_days:int, past_days:int=0) -> pd.DataFrame: 
-      res = requests.get("https://api.open-meteo.com/v1/forecast", params={ 
+    res = requests.get("https://api.open-meteo.com/v1/forecast", params={ 
         **COORDS, 
         "daily": FETCH_COLUMNS, 
         "forecast_days": forecast_days, 
         "past_days": past_days, 
-      }) 
-      data = res.json() 
-      return weather_wrangle( pd.DataFrame(data["daily"]) ) # minor transformation
+        "timezone": "America/New_York",     # days start at local midnight, so "today" is local today
+    }) 
+    data = res.json() 
+    return weather_wrangle( pd.DataFrame(data["daily"]) )
+
+# def weather_fetch_forecast(forecast_days:int, past_days:int=0) -> pd.DataFrame: 
+#       res = requests.get("https://api.open-meteo.com/v1/forecast", params={ 
+#         **COORDS, 
+#         "daily": FETCH_COLUMNS, 
+#         "forecast_days": forecast_days, 
+#         "past_days": past_days, 
+#       }) 
+#       data = res.json() 
+#       return weather_wrangle( pd.DataFrame(data["daily"]) ) # minor transformation
 
 
 def weather_wrangle(df:pd.DataFrame) -> pd.DataFrame: 
@@ -184,18 +195,30 @@ def weather_transformer(data:pd.DataFrame, _:Interval) -> pd.DataFrame:
     trf = data.copy()
     trf[TIME_FIELD] = pd.to_datetime(trf[TIME_FIELD])
     trf = trf.sort_values(by=TIME_FIELD).set_index(TIME_FIELD)
+    dtypes = trf.dtypes                      # bool flags stay bool
 
-    # Fill missing hours between the minimum and maximum timestamps.
-    hours = pd.date_range(
-        start=trf.index.min(),
-        end=trf.index.max(),
-        freq="D",
-    )
-
-    trf = trf.reindex(hours, fill_value=0)
+    days = pd.date_range(start=trf.index.min(), end=trf.index.max(), freq="D")
+    trf = trf.reindex(days, fill_value=0).astype(dtypes)     # 0 -> False for the flags
     trf.index.name = TIME_FIELD
-
     return trf.reset_index()
+
+
+# def weather_transformer(data:pd.DataFrame, _:Interval) -> pd.DataFrame: 
+#     trf = data.copy()
+#     trf[TIME_FIELD] = pd.to_datetime(trf[TIME_FIELD])
+#     trf = trf.sort_values(by=TIME_FIELD).set_index(TIME_FIELD)
+
+#     # Fill missing hours between the minimum and maximum timestamps.
+#     hours = pd.date_range(
+#         start=trf.index.min(),
+#         end=trf.index.max(),
+#         freq="D",
+#     )
+
+#     trf = trf.reindex(hours, fill_value=0)
+#     trf.index.name = TIME_FIELD
+
+#     return trf.reset_index()
 
 
 

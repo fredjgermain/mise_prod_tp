@@ -16,7 +16,8 @@ class ForecastContext:
 
     # target series
     last: pd.Timestamp | None = None             # last realized hour
-    future_interval: Interval | None = None      # (last, end]: every hour to predict
+    historic_interval: Interval | None = None    # 
+    forecast_interval: Interval | None = None      # (last, end]: every hour to predict
     completed: pd.DataFrame | None = None        # curated history + placeholders (date, Y)
 
     exog: pd.DataFrame | None = None             # weather + holiday features, one row per day

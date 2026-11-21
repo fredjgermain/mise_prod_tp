@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
@@ -20,8 +19,9 @@ type Source = tuple[str, type[pa.DataFrameModel], Transformer, Featurer, FutureF
 
 @dataclass
 class ForecastConfig:
-    start: datetime                  # first hour to return
-    end: datetime                    # last hour to return (included)
+    #start: datetime                  # first hour to return
+    #end: datetime                    # last hour to return (included)
+    horizon:int 
 
     model_path: Path                 # joblib file written by training
     repo: IRepository
