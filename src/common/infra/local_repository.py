@@ -60,7 +60,12 @@ class LocalRepository(IRepository):
 
     def _run(self, stmt, params=None) -> list[dict]:
         with self.engine.begin() as conn:
-            return [dict(r) for r in conn.execute(stmt, params or {}).mappings()]
+            # str(k): SQLAlchemy returns quoted_name keys, which sklearn doesn't accept as column names
+            return [{str(k): v for k, v in r.items()} for r in conn.execute(stmt, params or {}).mappings()]
+
+    # def _run(self, stmt, params=None) -> list[dict]:
+    #     with self.engine.begin() as conn:
+    #         return [dict(r) for r in conn.execute(stmt, params or {}).mappings()]
 
 
     # Public methods ------------------------------------------
