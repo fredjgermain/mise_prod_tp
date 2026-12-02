@@ -9,7 +9,6 @@ from pandera.typing import Series
 
 
 
-
 # TIME FIELDS -----------------------------------------------------------------
 TIME_FIELD = 'date' 
 TIME_DELTA = '1D' 
@@ -116,37 +115,35 @@ def weather_fetcher(interval:Interval) -> pd.DataFrame:
         ) for i in interval])
 
 
-def weather_fetch_realized(start:str=None, end:str=None) -> pd.DataFrame:     
-    res = requests.get("https://archive-api.open-meteo.com/v1/archive", params={ 
-        **COORDS, 
-        "start_date": start or "2022-01-01", 
-        "end_date": end or datetime.now().strftime("%Y-%m-%d"), 
-        "daily": FETCH_COLUMNS, 
-    }) 
-    data = res.json() 
-    return weather_wrangle( pd.DataFrame(data["daily"]) ) # minor transformation
+def _open_meteo_daily(url: str, params: dict) -> pd.DataFrame:
+    '''GET an Open-Meteo endpoint and return its "daily" table; raise a clear error otherwise.'''
+    res = requests.get(url, params=params, timeout=30)
+    try:
+        data = res.json()
+    except ValueError:                          # 200 with a non-JSON body (archive being updated)
+        raise RuntimeError(f"Open-Meteo {url}: HTTP {res.status_code}, invalid response: {res.text[:200]}")
+    if res.status_code != 200 or "daily" not in data:
+        raise RuntimeError(f"Open-Meteo {url}: HTTP {res.status_code}, {data.get('reason', data)}")
+    return weather_wrangle(pd.DataFrame(data["daily"]))
 
 
-def weather_fetch_forecast(forecast_days:int, past_days:int=0) -> pd.DataFrame: 
-    res = requests.get("https://api.open-meteo.com/v1/forecast", params={ 
-        **COORDS, 
-        "daily": FETCH_COLUMNS, 
-        "forecast_days": forecast_days, 
-        "past_days": past_days, 
-        "timezone": "America/New_York",     # days start at local midnight, so "today" is local today
-    }) 
-    data = res.json() 
-    return weather_wrangle( pd.DataFrame(data["daily"]) )
+def weather_fetch_realized(start:str=None, end:str=None) -> pd.DataFrame:
+    return _open_meteo_daily("https://archive-api.open-meteo.com/v1/archive", {
+        **COORDS,
+        "start_date": start or "2022-01-01",
+        "end_date": end or datetime.now().strftime("%Y-%m-%d"),
+        "daily": FETCH_COLUMNS,
+    })
 
-# def weather_fetch_forecast(forecast_days:int, past_days:int=0) -> pd.DataFrame: 
-#       res = requests.get("https://api.open-meteo.com/v1/forecast", params={ 
-#         **COORDS, 
-#         "daily": FETCH_COLUMNS, 
-#         "forecast_days": forecast_days, 
-#         "past_days": past_days, 
-#       }) 
-#       data = res.json() 
-#       return weather_wrangle( pd.DataFrame(data["daily"]) ) # minor transformation
+
+def weather_fetch_forecast(forecast_days:int, past_days:int=0) -> pd.DataFrame:
+    return _open_meteo_daily("https://api.open-meteo.com/v1/forecast", {
+        **COORDS,
+        "daily": FETCH_COLUMNS,
+        "forecast_days": forecast_days,
+        "past_days": past_days,
+        "timezone": "America/New_York",
+    })
 
 
 def weather_wrangle(df:pd.DataFrame) -> pd.DataFrame: 
@@ -203,24 +200,6 @@ def weather_transformer(data:pd.DataFrame, _:Interval) -> pd.DataFrame:
     return trf.reset_index()
 
 
-# def weather_transformer(data:pd.DataFrame, _:Interval) -> pd.DataFrame: 
-#     trf = data.copy()
-#     trf[TIME_FIELD] = pd.to_datetime(trf[TIME_FIELD])
-#     trf = trf.sort_values(by=TIME_FIELD).set_index(TIME_FIELD)
-
-#     # Fill missing hours between the minimum and maximum timestamps.
-#     hours = pd.date_range(
-#         start=trf.index.min(),
-#         end=trf.index.max(),
-#         freq="D",
-#     )
-
-#     trf = trf.reindex(hours, fill_value=0)
-#     trf.index.name = TIME_FIELD
-
-#     return trf.reset_index()
-
-
 
 # FEATURES -------------------------------------------------------------------
 def weather_features(_df:pd.DataFrame) -> pd.DataFrame: 
@@ -254,10 +233,14 @@ def weather_future(interval:Interval) -> pd.DataFrame:
     # 1. Realized: archive up to yesterday, keeping only the days it has data for
     last_realized = start - pd.Timedelta(days=1)
     if start < today:
-        realized = weather_fetch_realized(
-            start=start.strftime("%Y-%m-%d"),
-            end=min(end, today - pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
-        ).dropna()                                  # unavailable recent days come back as nulls
+        try:
+            realized = weather_fetch_realized(
+                start=start.strftime("%Y-%m-%d"),
+                end=min(end, today - pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+            ).dropna()                                  # unavailable recent days come back as nulls
+        except RuntimeError as e:                       # archive down: the forecast API covers the past days
+            print(f"[weather_future] archive unavailable, using the forecast API instead: {e}")
+            realized = pd.DataFrame()
         if not realized.empty:
             frames.append(realized)
             last_realized = realized[TIME_FIELD].max()
