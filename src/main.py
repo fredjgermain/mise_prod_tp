@@ -1,9 +1,14 @@
+import joblib
 import numpy as np 
 import pandas as pd 
 from dataclasses import dataclass 
-from typing import Callable, Any 
+from typing import Callable
 from xgboost import XGBRegressor
-
+import pandera.pandas as pa
+from common.app.ports import IRepository 
+from common.utils import schema_validations
+import portion as P
+from portion import Interval
 
 import sys
 from dataclasses import dataclass
@@ -39,6 +44,49 @@ EXOG_SOURCES = [
 ]
 
 
+def load_model(model_path:str) -> XGBRegressor: 
+    return joblib.load(model_path)['model'] 
+
+
+
+def cut_interval(interval: Interval, cut: pd.Timestamp, step: pd.Timedelta) -> tuple[Interval, Interval]:
+    '''Split `interval` at `cut`: (part up to cut, included), (part from cut + step).'''
+    left = interval & P.closed(-P.inf, cut)
+    right = interval & P.closed(cut + step, P.inf)
+    return left, right
+
+# get archived + future within interval, must features future 
+
+
+def ingest_forecast():
+    pass 
+
+
+def ingest(repo, table, schema, days:Interval) -> pd.DataFrame: 
+    pass 
+
+
+
+def _exog_days(self, source: ExogSource, days: Interval) -> pd.DataFrame:
+    '''
+    One curated-like row per day of `days`: stored rows where the table has them,
+    source.future (+ transformer) for the days after the table's last one.
+    '''
+    date = self.config.date_field
+    stored = self._read_curated(source.table, source.schema)
+    stored_last = stored[date].max() if not stored.empty else pd.Timestamp(days.lower) - DAY
+    known, unknown = cut_interval(days, stored_last, DAY)
+
+    parts = []
+    if not known.empty:
+        parts.append(self._within(stored, known))
+    if not unknown.empty:
+        fetched = source.future(unknown).sort_values(date).reset_index(drop=True)
+        parts.append(source.transformer(fetched, unknown))
+    df = pd.concat(parts, ignore_index=True)
+    self._validate(df, source.schema, f"{source.table} over {days}")     # sorted, no gap, no overlap
+
+
 @dataclass
 class ForecastCliDto:
     horizon: int = 24 * 15          # hours after now; weather forecasts reach 15 days ahead
@@ -69,36 +117,11 @@ class Forecaster:
 
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = tyro.cli(ForecastCliDto, args=argv)
-
-    config = ForecastConfig(
-        horizon=args.horizon,
-        model_path=args.model,
-        repo=LocalRepository(str(args.db)),
-        target=TARGET,
-        exog_sources=EXOG_SOURCES,
-        date_field=taxi.TIME_FIELD,
-        time_field="time",
-        target_field=taxi.Y_NAME,
-        pred_field="Y_pred",
-    )
-    pipeline = ForecastPipeline(config)
-    context = pipeline.run()
-
-    forecasted = context.forecasted.copy()
-    forecasted["upcoming"] = forecasted[config.time_field] >= context.now      # False: between last realized hour and now
-
-    duration = (context.end_time - context.start_time).total_seconds()
-    print(f"last realized {context.last} | now {context.now} | end {context.end}")
-    print(f"{len(forecasted)} hours forecast in {duration:.2f} s "
-          f"({(~forecasted['upcoming']).sum()} before now, {forecasted['upcoming'].sum()} from now)")
-    print(forecasted)
-    return 0
+# need to know now, the horizon 
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+
+# ingest from archived values
 
 
 # forecaster = Forecaster(lag_func=lag_func) 
