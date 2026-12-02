@@ -9,8 +9,8 @@ import portion as P
 from portion import Interval 
 import tyro 
 
-import common.domain.configs as domain_config 
-from common.app.ports import IRepository 
+import domain.configs as domain_config 
+from common.ports import IRepository 
 import etl.quarantine as quarantine 
 import etl.report as report 
 from etl.pipeline import ETLConfig, ETLPipeline 

@@ -4,9 +4,9 @@ import pandas as pd
 import pytest
 from xgboost import XGBRegressor
 
-import common.domain.holiday as holiday
-import common.domain.taxi as taxi
-import common.domain.weather as weather
+import domain.holiday as holiday
+import domain.taxi as taxi
+import domain.weather as weather
 from training.pipeline import TrainerConfig, TrainerPipeline
 from conftest import make_taxi, store
 

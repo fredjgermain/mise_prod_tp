@@ -10,12 +10,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import tyro
 
-import common.domain.weather as weather
-import common.domain.taxi as taxi
-import common.domain.holiday as holiday
+import domain.weather as weather
+import domain.taxi as taxi
+import domain.holiday as holiday
 
 from training.pipeline import TrainerPipeline, TrainerConfig
-from common.infra.local_repository import LocalRepository 
+from infra.local_repository import LocalRepository 
 from init_db import DEFAULT_DB 
 
 

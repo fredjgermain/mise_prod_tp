@@ -1,7 +1,7 @@
 from pathlib import Path 
 
-from common.app.ports import IRepository 
-from common.infra.local_repository import LocalRepository 
+from common.ports import IRepository 
+from infra.local_repository import LocalRepository 
 
 
 DEFAULT_DB = Path(__file__).parent.parent / "data" / "local.db"     # tp/data/local.db

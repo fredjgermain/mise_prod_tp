@@ -15,10 +15,10 @@ from mlforecast.lag_transforms import ExponentiallyWeightedMean, RollingMean, Ro
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from xgboost import XGBRegressor
 
-import common.domain.holiday as holiday
-import common.domain.taxi as taxi
-import common.domain.weather as weather
-from common.infra.local_repository import LocalRepository
+import domain.holiday as holiday
+import domain.taxi as taxi
+import domain.weather as weather
+from infra.local_repository import LocalRepository
 from common.utils import schema_validations
 from init_db import DEFAULT_DB
 

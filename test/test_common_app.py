@@ -6,10 +6,10 @@ import pandera.pandas as pa
 import pytest
 from pandera.typing import Series
 
-from common.app.domainconfig import DomainConfig
-from common.app.ports import IRepository, IRepositoryError
-from common.domain.configs import HOLIDAY_CONFIG, TAXI_CONFIG, WEATHER_CONFIG
-from common.infra.local_repository import LocalRepository, LocalRepositoryError
+from common.domainconfig import DomainConfig
+from common.ports import IRepository, IRepositoryError
+from domain.configs import HOLIDAY_CONFIG, TAXI_CONFIG, WEATHER_CONFIG
+from infra.local_repository import LocalRepository, LocalRepositoryError
 from common.utils import schema_validations, split_dataset
 
 

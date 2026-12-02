@@ -16,10 +16,10 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import common.domain.holiday as holiday          # noqa: E402  (after the sys.path insert)
-import common.domain.taxi as taxi                # noqa: E402
-import common.domain.weather as weather          # noqa: E402
-from common.infra.local_repository import LocalRepository   # noqa: E402
+import domain.holiday as holiday          # noqa: E402  (after the sys.path insert)
+import domain.taxi as taxi                # noqa: E402
+import domain.weather as weather          # noqa: E402
+from infra.local_repository import LocalRepository   # noqa: E402
 from etl.pipeline import to_records               # noqa: E402
 
 

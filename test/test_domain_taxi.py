@@ -5,7 +5,7 @@ import portion as P
 import pytest
 import requests
 
-import common.domain.taxi as taxi
+import domain.taxi as taxi
 from common.utils import schema_validations
 from conftest import make_taxi
 

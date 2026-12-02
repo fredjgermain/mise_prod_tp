@@ -11,9 +11,9 @@ import portion as P
 import pytest
 from xgboost import XGBRegressor
 
-import common.domain.holiday as holiday
-import common.domain.taxi as taxi
-import common.domain.weather as weather
+import domain.holiday as holiday
+import domain.taxi as taxi
+import domain.weather as weather
 from forecasting.config import ExogSource, ForecastConfig, TargetSource
 from forecasting.pipeline import ForecastPipeline, cut_interval
 from conftest import make_holiday, make_taxi, make_weather, store

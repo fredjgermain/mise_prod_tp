@@ -9,7 +9,7 @@ import pytest
 
 import etl.quarantine as quarantine
 import etl.report as report
-from common.domain.configs import TAXI_CONFIG
+from domain.configs import TAXI_CONFIG
 from etl.errors import ETLError, ExtractionError, LoadingError, TransformationError
 from etl.pipeline import ETLConfig, ETLPipeline, to_quarantine, to_records
 from etl.report import ETLReport

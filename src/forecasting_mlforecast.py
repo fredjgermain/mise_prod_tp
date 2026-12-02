@@ -11,10 +11,10 @@ import portion as P
 import tyro
 from mlforecast import MLForecast
 
-import common.domain.holiday as holiday
-import common.domain.taxi as taxi
-import common.domain.weather as weather
-from common.infra.local_repository import LocalRepository
+import domain.holiday as holiday
+import domain.taxi as taxi
+import domain.weather as weather
+from infra.local_repository import LocalRepository
 from common.utils import schema_validations
 from init_db import DEFAULT_DB
 from training_mlforecast import DAY, DS, ID, MODEL_OUTPUT, Y, exog_daily, hourly_exog, read_curated

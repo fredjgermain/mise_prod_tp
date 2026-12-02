@@ -8,7 +8,7 @@ from pandera.typing import Series
 from sqlalchemy import Boolean, Date, DateTime, Float, Integer, String
 from sqlalchemy import column as c
 
-from common.infra.local_repository import LocalRepository, LocalRepositoryError, _sql_type
+from infra.local_repository import LocalRepository, LocalRepositoryError, _sql_type
 
 
 class _Schema(pa.DataFrameModel):

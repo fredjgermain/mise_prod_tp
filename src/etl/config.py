@@ -1,7 +1,7 @@
 from dataclasses import dataclass 
 
-from common.app.domainconfig import DomainConfig 
-from common.app.ports import IRepository 
+from common.domainconfig import DomainConfig 
+from common.ports import IRepository 
 
 
 @dataclass

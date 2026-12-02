@@ -4,7 +4,7 @@ import pandas as pd
 import portion as P
 import pytest
 
-import common.domain.weather as weather
+import domain.weather as weather
 from common.utils import schema_validations
 from conftest import make_weather
 

@@ -3,7 +3,7 @@ import pandas as pd
 import portion as P
 import pytest
 
-import common.domain.holiday as holiday
+import domain.holiday as holiday
 from common.utils import schema_validations
 from conftest import make_holiday
 

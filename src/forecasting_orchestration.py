@@ -6,10 +6,10 @@ from pathlib import Path
 
 import tyro
 
-import common.domain.weather as weather
-import common.domain.taxi as taxi
-import common.domain.holiday as holiday
-from common.infra.local_repository import LocalRepository
+import domain.weather as weather
+import domain.taxi as taxi
+import domain.holiday as holiday
+from infra.local_repository import LocalRepository
 from forecasting.config import ExogSource, ForecastConfig, TargetSource
 from forecasting.pipeline import ForecastPipeline
 from init_db import DEFAULT_DB

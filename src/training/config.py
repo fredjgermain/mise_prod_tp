@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable 
 
-from common.app.ports import IRepository 
+from common.ports import IRepository 
 
 
 

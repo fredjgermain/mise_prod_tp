@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 from xgboost import XGBRegressor
 import pandera.pandas as pa
-from common.app.ports import IRepository 
+from common.ports import IRepository 
 from common.utils import schema_validations
 import portion as P
 from portion import Interval
@@ -16,10 +16,10 @@ from pathlib import Path
 
 import tyro
 
-import common.domain.weather as weather
-import common.domain.taxi as taxi
-import common.domain.holiday as holiday
-from common.infra.local_repository import LocalRepository
+import domain.weather as weather
+import domain.taxi as taxi
+import domain.holiday as holiday
+from infra.local_repository import LocalRepository
 from forecasting.config import ExogSource, ForecastConfig, TargetSource
 from forecasting.pipeline import ForecastPipeline
 from init_db import DEFAULT_DB

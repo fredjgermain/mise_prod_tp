@@ -7,7 +7,7 @@ import pandas as pd
 import pandera.pandas as pa
 from portion import Interval
 
-from common.app.ports import IRepository
+from common.ports import IRepository
 
 
 type Transformer = Callable[[pd.DataFrame, Interval], pd.DataFrame]     # fill gaps: one row per period

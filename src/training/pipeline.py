@@ -7,7 +7,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from xgboost import XGBRegressor
 
-from common.app.ports import IRepository 
+from common.ports import IRepository 
 from common.utils import schema_validations, split_dataset 
 
 from training.context import TrainerContext

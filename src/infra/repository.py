@@ -1,6 +1,6 @@
 
 # Adapter for IRepository made with Claude
-from ..app.ports import IRepository, IRepositoryError, Filter
+from ..common.ports import IRepository, IRepositoryError, Filter
 
 from sqlalchemy import (Engine, MetaData, Table,
                         delete, insert, select, update, inspect)
