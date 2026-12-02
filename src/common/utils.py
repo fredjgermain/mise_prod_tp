@@ -1,5 +1,5 @@
-import sys
-import json
+import portion as P
+from portion import Interval
 
 import pandas as pd
 from datetime import datetime
@@ -20,6 +20,14 @@ def split_dataset(featured: pd.DataFrame, split_time: datetime) -> tuple[pd.Data
     train = featured[featured['time'] < split_time].copy()
     test = featured[featured['time'] >= split_time].copy()
     return train, test
+
+
+def cut_interval(interval: Interval, cut: pd.Timestamp, step: str | pd.Timedelta) -> tuple[Interval, Interval]:
+    '''Split `interval` at `cut`: (part up to cut, included), (part from cut + step).'''
+    left = interval & P.closed(-P.inf, cut)
+    right = interval & P.closed(cut + pd.Timedelta(step), P.inf)     # '1D', '1h' or a Timedelta
+    return left, right
+
 
 
 def schema_validations(data:pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd.DataFrame:

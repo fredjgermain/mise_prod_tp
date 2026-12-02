@@ -10,7 +10,7 @@ from portion import Interval
 type Transformer = Callable[[pd.DataFrame, Interval], pd.DataFrame]     # fill gaps: one row per period
 type Fetcher = Callable[[Interval], pd.DataFrame]                 # values (realized or forecasted) over an interval
 type FutureFetcher = Callable[[Interval], pd.DataFrame]                 # values (realized or forecasted) over an interval
-#type Featurer = Callable[[pd.DataFrame], pd.DataFrame]                  # curated -> model columns
+# type Featurer = Callable[[pd.DataFrame], pd.DataFrame]                  # curated -> model columns
 # type LagsAt = Callable[[np.ndarray, int], np.ndarray]                   # (y, i) -> lag values for position i
 
 
@@ -22,7 +22,8 @@ class SourceConfig:
     curated_table: str 
     time_field: str 
     time_delta: str 
-    schema: type[pa.DataFrameModel] 
+    raw_schema: type[pa.DataFrameModel] 
+    curated_schema: type[pa.DataFrameModel] 
     fetcher: Fetcher 
     transformer: Transformer 
     future_fetcher: FutureFetcher 

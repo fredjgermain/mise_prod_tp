@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from numbers import Integral, Real
 
-from ..common.ports import IRepository, IRepositoryError, Filter
+from common.ports import IRepository, IRepositoryError, Filter
 import pandera.pandas as pa 
 
 from sqlalchemy import (Boolean, Column, Date, DateTime, Float, Integer, MetaData, String, Table,
