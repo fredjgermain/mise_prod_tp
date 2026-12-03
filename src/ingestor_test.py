@@ -1,12 +1,18 @@
 
 import pandas as pd 
-import domain.weather as weather
-import domain.taxi as taxi
-from common.ingestor import Ingestor, SourceConfig
-
 import portion as P 
 from portion import Interval 
+
+
+import domain.weather as weather 
+import domain.taxi as taxi 
+import domain.holiday as holiday 
+
+from common.ingestor import Ingestor, SourceConfig 
+from domain.feature_engineering import exog_features, features_engineering, lags_from_end
+
 from init_db import DEFAULT_DB
+
 
 
 taxi_source:SourceConfig = SourceConfig(
@@ -34,21 +40,38 @@ weather_source:SourceConfig = SourceConfig(
     future_fetcher= weather.weather_future, 
     )
 
+holiday_source:SourceConfig = SourceConfig(
+    raw_table = holiday.RAW_TABLE, 
+    curated_table = holiday.CURATED_TABLE, 
+    time_field = holiday.TIME_FIELD, 
+    time_delta = holiday.TIME_DELTA, 
+    raw_schema = holiday.HolidayRawSchema, 
+    curated_schema=holiday.HolidayCuratedSchema, 
+    fetcher= holiday.holiday_features, 
+    transformer=holiday.holiday_transformer, 
+    future_fetcher= holiday.holiday_future, 
+    )
+
 today = pd.Timestamp.today().normalize()
 
 
-
-# 1. stored only: no network
-taxi_stored    = P.closed(pd.Timestamp("2026-09-01 00:00"), pd.Timestamp("2026-09-30 23:00"))   # 720 hours
-weather_stored = P.closed(pd.Timestamp("2026-09-01"), pd.Timestamp("2026-09-30"))               # 30 days
-
 # 2. straddles the end of the stored data: stored part + fetched part
-weather_mixed  = P.closed(pd.Timestamp("2026-06-01"), pd.Timestamp("2026-12-10"))   # 7 stored + 7 from the archive
-taxi_mixed     = P.openclosed(pd.Timestamp("2026-09-30 23:00"), pd.Timestamp("2026-10-01 05:00"))   # 6 placeholders (taxi_future)
+interval  = P.closed(pd.Timestamp("2026-06-01"), pd.Timestamp("2026-12-10"))   # 7 stored + 7 from the archive
 
+ingt = Ingestor(DEFAULT_DB, taxi_source) 
+ingw = Ingestor(DEFAULT_DB, weather_source) 
+ingh = Ingestor(DEFAULT_DB, holiday_source) 
 
-ing = Ingestor(DEFAULT_DB, weather_source) 
-df = ing.ingest(weather_mixed) 
+dft, interval = ingt.ingest_curated() 
+dfw = ingw.ingest(interval) 
+dfh = ingh.ingest(interval) 
 
-print(df) 
+Y = dft['Y'].values
+
+print(lags_from_end(Y))
+#print(dfw) 
+#print(dfh) 
+
+#dffeat = exog_features(interval, dfw, dfh) 
+#print(dffeat) 
 

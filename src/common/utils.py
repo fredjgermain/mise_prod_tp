@@ -1,9 +1,10 @@
+import pandas as pd
 import portion as P
 from portion import Interval
 
-import pandas as pd
 from datetime import datetime
 import pandera.pandas as pa 
+
 
 
 
@@ -39,6 +40,16 @@ def schema_validations(data:pd.DataFrame, schema: type[pa.DataFrameModel]) -> pd
         df = cases[['index', 'column', 'check']].reset_index(drop=True)
         df['error_type'] = pa.errors.SchemaErrors.__name__
         return df
+
+
+def time_range(interval: Interval, time_delta: str) -> pd.DatetimeIndex:
+    '''Every step of `time_delta` ('1h', '1D') inside `interval`. Open bounds and unions are respected.'''
+    if interval.empty:
+        return pd.DatetimeIndex([])
+    times = pd.date_range(pd.Timestamp(interval.lower).ceil(time_delta),
+                          pd.Timestamp(interval.upper).floor(time_delta), freq=time_delta)
+    return times[[t in interval for t in times]]
+
 
 
 # def parse_cli_options(argv: list[str] | None = None) -> dict:

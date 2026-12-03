@@ -22,76 +22,37 @@ import domain.holiday as holiday
 from infra.local_repository import LocalRepository
 from forecasting.config import ExogSource, ForecastConfig, TargetSource
 from forecasting.pipeline import ForecastPipeline
+from common.ingestor import Ingestor, SourceConfig
+
 from init_db import DEFAULT_DB
 
 
 MODEL_PATH = Path(__file__).parent.parent / "artifacts" / "model.joblib"
 
-TARGET = TargetSource(
-    table=taxi.CURATED_TABLE,
-    schema=taxi.TaxiCuratedSchema,
-    future=taxi.taxi_future,
-    calendar=taxi.calendar_features,
-    lags_at=taxi.lags_at,
-    lag_cols=taxi.LAG_COLS,
-    history_hours=taxi.HISTORY_HOURS,
-)
-EXOG_SOURCES = [
-    ExogSource(weather.CURATED_TABLE, weather.WeatherCuratedSchema,
-               weather.weather_transformer, weather.weather_features, weather.weather_future),
-    ExogSource(holiday.CURATED_TABLE, holiday.HolidayCuratedSchema,
-               holiday.holiday_transformer, holiday.holiday_features, holiday.holiday_future),
-]
+taxi_source:SourceConfig = SourceConfig(
+    raw_table = taxi.RAW_TABLE, 
+    curated_table = taxi.CURATED_TABLE, 
+    time_field = taxi.TIME_FIELD, 
+    time_delta = taxi.TIME_DELTA, 
+    raw_schema = taxi.TaxiRawSchema, 
+    curated_schema=taxi.TaxiCuratedSchema, 
+    fetcher= taxi.taxi_features, 
+    transformer=taxi.taxi_transformer, 
+    future_fetcher= taxi.taxi_future, 
+    )
 
 
-def load_model(model_path:str) -> XGBRegressor: 
-    return joblib.load(model_path)['model'] 
-
-
-
-def cut_interval(interval: Interval, cut: pd.Timestamp, step: pd.Timedelta) -> tuple[Interval, Interval]:
-    '''Split `interval` at `cut`: (part up to cut, included), (part from cut + step).'''
-    left = interval & P.closed(-P.inf, cut)
-    right = interval & P.closed(cut + step, P.inf)
-    return left, right
-
-# get archived + future within interval, must features future 
-
-
-def ingest_forecast():
-    pass 
-
-
-def ingest(repo, table, schema, days:Interval) -> pd.DataFrame: 
-    pass 
-
-
-
-def _exog_days(self, source: ExogSource, days: Interval) -> pd.DataFrame:
-    '''
-    One curated-like row per day of `days`: stored rows where the table has them,
-    source.future (+ transformer) for the days after the table's last one.
-    '''
-    date = self.config.date_field
-    stored = self._read_curated(source.table, source.schema)
-    stored_last = stored[date].max() if not stored.empty else pd.Timestamp(days.lower) - DAY
-    known, unknown = cut_interval(days, stored_last, DAY)
-
-    parts = []
-    if not known.empty:
-        parts.append(self._within(stored, known))
-    if not unknown.empty:
-        fetched = source.future(unknown).sort_values(date).reset_index(drop=True)
-        parts.append(source.transformer(fetched, unknown))
-    df = pd.concat(parts, ignore_index=True)
-    self._validate(df, source.schema, f"{source.table} over {days}")     # sorted, no gap, no overlap
-
-
-@dataclass
-class ForecastCliDto:
-    horizon: int = 24 * 15          # hours after now; weather forecasts reach 15 days ahead
-    db: Path = DEFAULT_DB
-    model: Path = MODEL_PATH
+weather_source:SourceConfig = SourceConfig(
+    raw_table = weather.RAW_TABLE, 
+    curated_table = weather.CURATED_TABLE, 
+    time_field = weather.TIME_FIELD, 
+    time_delta = weather.TIME_DELTA, 
+    raw_schema = weather.WeatherRawSchema, 
+    curated_schema=weather.WeatherCuratedSchema, 
+    fetcher= weather.weather_features, 
+    transformer=weather.weather_transformer, 
+    future_fetcher= weather.weather_future, 
+    )
 
 
 
@@ -115,6 +76,24 @@ class Forecaster:
                 forecasted = np.append(forecasted, y_pred) 
         return forecasted 
 
+
+
+def load_model(model_path:str) -> XGBRegressor: 
+    return joblib.load(model_path)['model'] 
+
+
+
+@dataclass
+class ForecastCliDto:
+    horizon: int = 24 * 15          # hours after now; weather forecasts reach 15 days ahead
+    db: Path = DEFAULT_DB
+    model: Path = MODEL_PATH
+
+
+weather_mixed  = P.closed(pd.Timestamp("2026-06-01"), pd.Timestamp("2026-12-10"))   # 7 stored + 7 from the archive 
+
+ing = Ingestor(DEFAULT_DB, weather_source) 
+df = ing.ingest(weather_mixed) 
 
 
 # need to know now, the horizon 
