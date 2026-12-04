@@ -14,7 +14,7 @@ from .utils import normalize_columns
 
 
 # TIME FIELDS -----------------------------------------------------------------
-TIME_FIELD = 'date' 
+TIME_FIELD = 'time' 
 TIME_DELTA = '1h' 
 
 RAW_TABLE = 'raw_taxi' 
@@ -25,7 +25,7 @@ PIPELINE_NAME = 'taxi_pipeline'
 # SCHEMA ----------------------------------------------------------------------
 class TaxiRawSchema(pa.DataFrameModel): 
   # date (hourly): should always be unique 
-  date: Series[pa.DateTime] = pa.Field(unique=True) 
+  time: Series[pa.DateTime] = pa.Field(unique=True) 
 
   # Y:aggregate taxi demand. 
   Y: Series[int] = pa.Field(ge=0, default=0) # 0+ 
@@ -40,7 +40,7 @@ class TaxiRawSchema(pa.DataFrameModel):
 
 class TaxiCuratedSchema(pa.DataFrameModel): 
   # date (hourly): should always be unique 
-  date: Series[pa.DateTime] = pa.Field(unique=True) 
+  time: Series[pa.DateTime] = pa.Field(unique=True) 
 
   # Y:aggregate taxi demand. 
   Y: Series[int] = pa.Field(ge=0, default=0) # 0+ 
@@ -78,7 +78,7 @@ def taxi_fetcher(interval:Interval) -> pd.DataFrame:
     if df.empty:      # no month published yet for this interval
       return pd.DataFrame({TIME_FIELD: pd.Series(dtype='datetime64[ns]'), 'Y': pd.Series(dtype=int)})
 
-    in_interval = df['date'].apply(lambda d: d in interval)
+    in_interval = df[TIME_FIELD].apply(lambda d: d in interval)
     return df[in_interval].reset_index(drop=True)
 
 
@@ -123,21 +123,21 @@ def taxi_fetch_realized(prefix:str, start:str=None, end:str=None) -> pd.DataFram
 
 
 def taxi_wrangle(df:pd.DataFrame, year:int, month:int) -> pd.DataFrame: 
-    rename_map = { 'lpep_pickup_datetime':'date' } 
+    rename_map = { 'lpep_pickup_datetime':TIME_FIELD } 
     
     # ! Rename and reduce 
     #rename_map = { o:n for o,n in RENAME_MAP.items() if o in list(df.columns)} 
     df = normalize_columns(df.rename(columns=rename_map)) 
-    df = df[['date']] 
+    df = df[[TIME_FIELD]] 
     
     # ! mismatching pickup_datetime 
-    outside = (df['date'].dt.year != year) | (df['date'].dt.month != month) 
+    outside = (df[TIME_FIELD].dt.year != year) | (df[TIME_FIELD].dt.month != month) 
     df = df[~outside] 
     
     # ! groupby hour 
-    df['ds'] = df['date'].dt.floor('h') 
+    df['ds'] = df[TIME_FIELD].dt.floor('h') 
     target = df.groupby('ds').size().rename('Y').to_dict() 
-    df = pd.DataFrame({'date':list(target.keys()), 'Y':list(target.values())}) 
+    df = pd.DataFrame({TIME_FIELD:list(target.keys()), 'Y':list(target.values())}) 
     return df 
 
 
@@ -187,14 +187,13 @@ def calendar_features(_df: pd.DataFrame) -> pd.DataFrame:
     Output: "time" (hourly), "date" (normalized day, merge key), calendar columns and dummies.
     Not idempotent ("date" is normalized), so it refuses its own output.
     '''
-    if 'time' in _df.columns:
-        raise ValueError("calendar_features: input already has a 'time' column; pass curated data (date, Y)")
+    # if 'time' in _df.columns:
+    #     raise ValueError("calendar_features: input already has a 'time' column; pass curated data (date, Y)")
 
     df = _df.copy()
-    df['time'] = df['date']
-    df['hour'] = df['date'].dt.hour
-    df['month'] = df['date'].dt.month
-    df['date'] = df['date'].dt.normalize()
+    df['hour'] = df[TIME_FIELD].dt.hour
+    df['month'] = df[TIME_FIELD].dt.month
+    df['date'] = df[TIME_FIELD].dt.normalize()
     df['dayofweek'] = df['date'].dt.day_of_week
 
     df['is_weekend'] = (df['dayofweek'] >= 5).astype(int)

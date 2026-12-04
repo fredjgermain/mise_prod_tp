@@ -1,16 +1,18 @@
 import numpy as np 
 import pandas as pd 
-from portion import Interval
+from portion import Interval 
 
 
 from domain.holiday import holiday_features 
 from domain.weather import weather_features 
 from domain.taxi import calendar_features 
 
-from common.utils import time_range
+from common.utils import time_range 
+
+
 
 # LAGS ----------------------------------------------------
-Y_NAME = 'Y'
+#Y_NAME = 'Y'
 
 SHORT_LAGS = [1, 2, 3, 6, 12, 24, 48, 72, 96, 120, 144, 168]
 ROLLING_DAYS = [7, 14]
@@ -30,6 +32,28 @@ HISTORY_HOURS = max(ROLLING_DAYS) * 24
 
 _EWM_ALPHA = 2 / (EWM_SPAN + 1)
 _EWM_WEIGHTS = (1 - _EWM_ALPHA) ** np.arange(HISTORY_HOURS)[::-1]
+
+
+
+def lags_compute(_df: pd.DataFrame) -> pd.DataFrame:
+    '''
+    Lag, rolling and EWM columns (LAG_COLS) computed from Y.
+    Rows must be consecutive hours, sorted by time.
+    Idempotent: it only reads Y and only (over)writes LAG_COLS.
+    '''
+    df = _df.copy()
+    y = df['Y'].astype(float)
+    past = y.shift(1)                                    # windows end at the previous hour
+
+    for lag in SHORT_LAGS:
+        df[f'lag_{lag}'] = y.shift(lag)
+    for d in ROLLING_DAYS:
+        df[f'rolling_{d}d_mean'] = past.rolling(d * 24).mean()
+        df[f'rolling_{d}d_std'] = past.rolling(d * 24).std()
+    df['lag_168_diff'] = df['lag_168'] - df['lag_1']     # week-over-week change
+    df['ewm_24h'] = past.ewm(span=EWM_SPAN).mean()
+    return df
+
 
 
 def lags_from_end(y: np.ndarray) -> np.ndarray:
@@ -54,25 +78,43 @@ def lags_from_end(y: np.ndarray) -> np.ndarray:
 
 # EXOG ---------------------------------------------------- 
 def exog_features(interval:Interval, dfw:pd.DataFrame, dfh:pd.DataFrame) -> pd.DataFrame: 
-    hourly = time_range(interval, '1h')
+    hourly = time_range(interval, '1h') 
 
     _dfh = holiday_features(dfh) 
     _dfw = weather_features(dfw) 
 
-    dfcalender = pd.DataFrame({'date':hourly}) 
+    dfcalender = pd.DataFrame({'time':hourly}) 
     dfcalender = calendar_features(dfcalender) 
 
     dfexog = pd.merge(_dfh, _dfw, on='date', how='inner') 
     dfexog = pd.merge(dfcalender, dfexog, on='date', how='inner') 
 
+    # exclude column 'date' no longer used in feature engineering, uses 'time' hourly instead 
+    dfexog = dfexog.drop(columns=['date'])
     # validation for continuity ? 
 
     return dfexog
 
 
+
+# TRAINING ================================================
 def features_engineering(interval:Interval, dft:pd.DataFrame, dfw:pd.DataFrame, dfh:pd.DataFrame) -> pd.DataFrame: 
-    dfexog = exog_features(interval, dfw, dfh)
-    
-    return 
+    '''Used by training 
+    - compute exog_features 
+    - computes lags over dataset 
+    - return fully featured engineered dataset  
+    '''
+    TARGET = 'Y' 
+    TIME_FIELD = 'time' 
+
+    dfexog = exog_features(interval, dfw, dfh) 
+    dflags = lags_compute(dft) 
+    exog_col = dfexog.drop(columns=[TIME_FIELD]).columns 
+    lags_col = dflags.drop(columns=[TIME_FIELD, TARGET]).columns 
+    features = [*list(lags_col), *list(exog_col)] 
+
+    cols_order = [TIME_FIELD, TARGET, *features] 
+    dffeatured = pd.merge(dfexog, dflags, on=TIME_FIELD, how='inner')[cols_order] 
+    return dffeatured, features, TARGET, TIME_FIELD 
 
 

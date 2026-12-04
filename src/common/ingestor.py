@@ -47,7 +47,7 @@ class Ingestor:
         return df 
 
 
-    def ingest(self, interval: Interval) -> pd.DataFrame: 
+    def ingest(self, interval: Interval, block_future:bool=False) -> pd.DataFrame: 
         'Ingest values from curated and/or future over an interval' 
         time_field, time_delta, schema = self.source.time_field, self.source.time_delta, self.source.curated_schema 
         df, _ = self.ingest_curated() 
@@ -57,7 +57,7 @@ class Ingestor:
         parts = [] 
         if not past.empty: 
             parts.append(df[df[time_field].apply(lambda t: t in past)]) 
-        if not future.empty:                       # weather_future returns a frame without columns for an empty interval
+        if not future.empty and not block_future:                       # weather_future returns a frame without columns for an empty interval
             parts.append(self.fetch_future(future)) 
         result = pd.concat(parts, ignore_index=True) 
         self._validate(schema, result, f"{self.source.curated_table} over {interval}")     # stored + future: no gap, no overlap

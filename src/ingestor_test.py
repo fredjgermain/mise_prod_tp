@@ -9,9 +9,17 @@ import domain.taxi as taxi
 import domain.holiday as holiday 
 
 from common.ingestor import Ingestor, SourceConfig 
-from domain.feature_engineering import exog_features, features_engineering, lags_from_end
-
+from domain.feature_engineering import exog_features, features_engineering, lags_from_end, lags_compute
 from init_db import DEFAULT_DB
+
+
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from statsmodels.stats.diagnostic import acorr_ljungbox
+from xgboost import XGBRegressor
+
+from common.ports import IRepository 
+from common.utils import schema_validations, split_dataset, time_range
+
 
 
 
@@ -50,28 +58,52 @@ holiday_source:SourceConfig = SourceConfig(
     fetcher= holiday.holiday_features, 
     transformer=holiday.holiday_transformer, 
     future_fetcher= holiday.holiday_future, 
-    )
+    ) 
 
-today = pd.Timestamp.today().normalize()
+today = pd.Timestamp.today().normalize() 
 
 
 # 2. straddles the end of the stored data: stored part + fetched part
-interval  = P.closed(pd.Timestamp("2026-06-01"), pd.Timestamp("2026-12-10"))   # 7 stored + 7 from the archive
+train_interval  = P.closed(pd.Timestamp("2024-01-01"), pd.Timestamp.today())   # 7 stored + 7 from the archive 
 
 ingt = Ingestor(DEFAULT_DB, taxi_source) 
 ingw = Ingestor(DEFAULT_DB, weather_source) 
 ingh = Ingestor(DEFAULT_DB, holiday_source) 
 
-dft, interval = ingt.ingest_curated() 
-dfw = ingw.ingest(interval) 
-dfh = ingh.ingest(interval) 
+dft, taxi_interval = ingt.ingest_curated() 
+dfw = ingw.ingest(train_interval, block_future=True) 
+dfh = ingh.ingest(train_interval, block_future=True) 
 
-Y = dft['Y'].values
+#Y = dft['Y'].values 
 
-print(lags_from_end(Y))
+#print(lags_from_end(Y)) 
 #print(dfw) 
 #print(dfh) 
 
-#dffeat = exog_features(interval, dfw, dfh) 
-#print(dffeat) 
+dffeat, features, target, time_field = features_engineering(train_interval, dft, dfw, dfh) 
+print(dffeat) 
 
+
+# # Experiment training ------------------
+# def wrangle_split(dffeat:pd.DataFrame, features:list[str], target:str, time_field:str, split=None): 
+#     last = dffeat[time_field].max() 
+#     split = split or (last - pd.DateOffset(years=1)).normalize() 
+#     trainset, testset = split_dataset(dffeat, split) 
+#     return trainset, testset 
+
+# DEFAULT_PARAMS = {
+#     "max_depth": 8,
+#     "learning_rate": 0.03,
+#     "n_estimators": 700,
+#     "subsample": 0.8,
+#     "colsample_bytree": 0.7,
+#     "min_child_weight": 7,
+# }
+# params = DEFAULT_PARAMS
+
+# trainset, testset = wrangle_split(dffeat, features, target, time_field) 
+
+# X = trainset[features] 
+# Y = trainset[target] 
+
+# model = XGBRegressor(params).fit(X, Y) 
