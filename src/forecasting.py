@@ -11,7 +11,7 @@ import tyro
 from common.ingestor import Ingestor 
 from domain.sources import TAXI_SOURCE, WEATHER_SOURCE, HOLIDAY_SOURCE 
 from domain.feature_engineering import exog_features, lags_from_end, TARGET, TIME_FIELD 
-from model_func import forecast, load_model
+from common.model_func import forecast, load_model
 
 from init_db import DEFAULT_DB
 

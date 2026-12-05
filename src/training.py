@@ -15,7 +15,7 @@ from xgboost import XGBRegressor
 from common.ingestor import Ingestor 
 from domain.sources import TAXI_SOURCE, WEATHER_SOURCE, HOLIDAY_SOURCE 
 from domain.feature_engineering import features_engineering, TARGET, TIME_FIELD 
-from model_func import split_dataset, eval 
+from common.model_func import split_dataset, eval 
 from init_db import DEFAULT_DB 
 
 
