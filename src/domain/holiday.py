@@ -72,13 +72,6 @@ class HolidayCuratedSchema(pa.DataFrameModel):
         return df[TIME_FIELD].is_unique and pd.DatetimeIndex(df[TIME_FIELD]).equals(expected)
 
 
-    # VALIDATE CORRECT one-hot encoding and correct labeling. 
-    # @pa.dataframe_check
-    # def one_hot_encoding_validation(cls, df: pd.DataFrame) -> bool: 
-    #     return True/False 
-
-
-
 
 # FETCHER ---------------------------------------------------------------------  
 def holiday_fetcher(interval: Interval) -> pd.DataFrame:

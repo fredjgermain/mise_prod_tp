@@ -162,112 +162,6 @@ def taxi_transformer(data: pd.DataFrame, _: Interval) -> pd.DataFrame:
 
 
 
-# FEATURES -----------------------------------------------------------------
-Y_NAME = 'Y'
-
-SHORT_LAGS = [1, 2, 3, 6, 12, 24, 48, 72, 96, 120, 144, 168]
-ROLLING_DAYS = [7, 14]
-EWM_SPAN = 24
-
-# every column lags_compute writes, in a fixed order (lags_at returns its values in this order)
-LAG_COLS = (
-    [f'lag_{lag}' for lag in SHORT_LAGS]
-    + [f'rolling_{d}d_{stat}' for d in ROLLING_DAYS for stat in ('mean', 'std')]
-    + ['lag_168_diff', 'ewm_24h']
-)
-
-# hours of history needed before an hour for its lag features to be complete:
-# rolling_14d on Y.shift(1) reads the 336 hours before it
-HISTORY_HOURS = max(ROLLING_DAYS) * 24
-
-
-def calendar_features(_df: pd.DataFrame) -> pd.DataFrame:
-    '''
-    Features that only depend on the timestamp. Input: curated taxi (hourly "date", Y).
-    Output: "time" (hourly), "date" (normalized day, merge key), calendar columns and dummies.
-    Not idempotent ("date" is normalized), so it refuses its own output.
-    '''
-    # if 'time' in _df.columns:
-    #     raise ValueError("calendar_features: input already has a 'time' column; pass curated data (date, Y)")
-
-    df = _df.copy()
-    df['hour'] = df[TIME_FIELD].dt.hour
-    df['month'] = df[TIME_FIELD].dt.month
-    df['date'] = df[TIME_FIELD].dt.normalize()
-    df['dayofweek'] = df['date'].dt.day_of_week
-
-    df['is_weekend'] = (df['dayofweek'] >= 5).astype(int)
-    df['is_rush_morning'] = ((df['hour'] >= 7) & (df['hour'] <= 9)).astype(int)
-    df['is_rush_evening'] = ((df['hour'] >= 17) & (df['hour'] <= 19)).astype(int)
-    df['hour_sin'] = np.sin(2 * np.pi * df['hour'] / 24)
-    df['hour_cos'] = np.cos(2 * np.pi * df['hour'] / 24)
-
-    # Fixed category sets: the dummy columns don't depend on which values the frame contains
-    # (a one-week forecast still gets every month_*, hour_* and dayofweek_* column).
-    df['month'] = pd.Categorical(df['month'], categories=range(1, 13))
-    df['hour'] = pd.Categorical(df['hour'], categories=range(24))
-    df['dayofweek'] = pd.Categorical(df['dayofweek'], categories=range(7))
-
-    df = pd.get_dummies(df, columns=['month'], drop_first=True, dtype=int)
-    df = pd.get_dummies(df, columns=['hour'], drop_first=True, dtype=int)
-    df = pd.get_dummies(df, columns=['dayofweek'], drop_first=True, dtype=int)
-    return df
-
-
-def lags_compute(_df: pd.DataFrame) -> pd.DataFrame:
-    '''
-    Lag, rolling and EWM columns (LAG_COLS) computed from Y.
-    Rows must be consecutive hours, sorted by time.
-    Idempotent: it only reads Y and only (over)writes LAG_COLS.
-    '''
-    df = _df.copy()
-    y = df[Y_NAME].astype(float)
-    past = y.shift(1)                                    # windows end at the previous hour
-
-    for lag in SHORT_LAGS:
-        df[f'lag_{lag}'] = y.shift(lag)
-    for d in ROLLING_DAYS:
-        df[f'rolling_{d}d_mean'] = past.rolling(d * 24).mean()
-        df[f'rolling_{d}d_std'] = past.rolling(d * 24).std()
-    df['lag_168_diff'] = df['lag_168'] - df['lag_1']     # week-over-week change
-    df['ewm_24h'] = past.ewm(span=EWM_SPAN).mean()
-    return df
-
-
-# EWM weights over the HISTORY_HOURS hours before an hour, oldest first (pandas ewm, adjust=True)
-_EWM_ALPHA = 2 / (EWM_SPAN + 1)
-_EWM_WEIGHTS = (1 - _EWM_ALPHA) ** np.arange(HISTORY_HOURS)[::-1]
-
-
-def lags_at(y: np.ndarray, i: int) -> np.ndarray:
-    '''
-    LAG_COLS values for position i, read from y[:i] only. Same values as lags_compute gives for row i.
-    Needs i >= HISTORY_HOURS.
-    '''
-    if i < HISTORY_HOURS:
-        raise ValueError(f"lags_at: position {i} has fewer than {HISTORY_HOURS} hours before it")
-
-    values = [y[i - lag] for lag in SHORT_LAGS]
-    for d in ROLLING_DAYS:
-        window = y[i - d * 24 : i]
-        values += [window.mean(), window.std(ddof=1)]    # ddof=1, as pandas rolling std
-    values.append(y[i - 168] - y[i - 1])                 # lag_168_diff
-    past = y[i - HISTORY_HOURS : i]
-    values.append((_EWM_WEIGHTS * past).sum() / _EWM_WEIGHTS.sum())     # ewm_24h
-    return np.array(values, dtype=float)
-
-
-def taxi_features(_df: pd.DataFrame) -> pd.DataFrame:
-    '''Calendar + lag features, rows with incomplete lags removed. Used by training.'''
-    df = lags_compute(calendar_features(_df))
-
-    # separate features and target then re-concatenate
-    df_features = df.drop(columns=[Y_NAME]).dropna()     # drop rows with incomplete lags
-    df_target = df[[Y_NAME]].loc[df_features.index]      # keep nulls to predict
-    return pd.concat([df_target, df_features], axis=1).reset_index(drop=True)
-
-
-
 # FORECASTING --------------------------------------------------------------
 def taxi_future(interval: Interval) -> pd.DataFrame:
     '''
@@ -291,3 +185,79 @@ def taxi_future(interval: Interval) -> pd.DataFrame:
         if name != TIME_FIELD:
             df[name] = pd.Series(column.default, index=df.index, dtype=column.dtype.type)
     return df
+
+
+
+# # FEATURES -----------------------------------------------------------------
+# Y_NAME = 'Y'
+
+# SHORT_LAGS = [1, 2, 3, 6, 12, 24, 48, 72, 96, 120, 144, 168]
+# ROLLING_DAYS = [7, 14]
+# EWM_SPAN = 24
+
+# # every column lags_compute writes, in a fixed order (lags_at returns its values in this order)
+# LAG_COLS = (
+#     [f'lag_{lag}' for lag in SHORT_LAGS]
+#     + [f'rolling_{d}d_{stat}' for d in ROLLING_DAYS for stat in ('mean', 'std')]
+#     + ['lag_168_diff', 'ewm_24h']
+# )
+
+# # hours of history needed before an hour for its lag features to be complete:
+# # rolling_14d on Y.shift(1) reads the 336 hours before it
+# HISTORY_HOURS = max(ROLLING_DAYS) * 24
+
+
+
+# def lags_compute(_df: pd.DataFrame) -> pd.DataFrame:
+#     '''
+#     Lag, rolling and EWM columns (LAG_COLS) computed from Y.
+#     Rows must be consecutive hours, sorted by time.
+#     Idempotent: it only reads Y and only (over)writes LAG_COLS.
+#     '''
+#     df = _df.copy()
+#     y = df[Y_NAME].astype(float)
+#     past = y.shift(1)                                    # windows end at the previous hour
+
+#     for lag in SHORT_LAGS:
+#         df[f'lag_{lag}'] = y.shift(lag)
+#     for d in ROLLING_DAYS:
+#         df[f'rolling_{d}d_mean'] = past.rolling(d * 24).mean()
+#         df[f'rolling_{d}d_std'] = past.rolling(d * 24).std()
+#     df['lag_168_diff'] = df['lag_168'] - df['lag_1']     # week-over-week change
+#     df['ewm_24h'] = past.ewm(span=EWM_SPAN).mean()
+#     return df
+
+
+# # EWM weights over the HISTORY_HOURS hours before an hour, oldest first (pandas ewm, adjust=True)
+# _EWM_ALPHA = 2 / (EWM_SPAN + 1)
+# _EWM_WEIGHTS = (1 - _EWM_ALPHA) ** np.arange(HISTORY_HOURS)[::-1]
+
+
+# def lags_at(y: np.ndarray, i: int) -> np.ndarray:
+#     '''
+#     LAG_COLS values for position i, read from y[:i] only. Same values as lags_compute gives for row i.
+#     Needs i >= HISTORY_HOURS.
+#     '''
+#     if i < HISTORY_HOURS:
+#         raise ValueError(f"lags_at: position {i} has fewer than {HISTORY_HOURS} hours before it")
+
+#     values = [y[i - lag] for lag in SHORT_LAGS]
+#     for d in ROLLING_DAYS:
+#         window = y[i - d * 24 : i]
+#         values += [window.mean(), window.std(ddof=1)]    # ddof=1, as pandas rolling std
+#     values.append(y[i - 168] - y[i - 1])                 # lag_168_diff
+#     past = y[i - HISTORY_HOURS : i]
+#     values.append((_EWM_WEIGHTS * past).sum() / _EWM_WEIGHTS.sum())     # ewm_24h
+#     return np.array(values, dtype=float)
+
+
+# # def taxi_features(_df: pd.DataFrame) -> pd.DataFrame:
+# #     '''Calendar + lag features, rows with incomplete lags removed. Used by training.'''
+# #     df = lags_compute(calendar_features(_df))
+
+# #     # separate features and target then re-concatenate
+# #     df_features = df.drop(columns=[Y_NAME]).dropna()     # drop rows with incomplete lags
+# #     df_target = df[[Y_NAME]].loc[df_features.index]      # keep nulls to predict
+# #     return pd.concat([df_target, df_features], axis=1).reset_index(drop=True)
+
+

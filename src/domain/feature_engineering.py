@@ -5,10 +5,44 @@ from portion import Interval
 
 from domain.holiday import holiday_features 
 from domain.weather import weather_features 
-from domain.taxi import calendar_features 
+#from domain.taxi import calendar_features 
 
 from common.utils import time_range 
 
+
+
+
+def calendar_features(_df: pd.DataFrame) -> pd.DataFrame:
+    '''
+    Features that only depend on the timestamp. Input: curated taxi (hourly "date", Y).
+    Output: "time" (hourly), "date" (normalized day, merge key), calendar columns and dummies.
+    Not idempotent ("date" is normalized), so it refuses its own output.
+    '''
+    # if 'time' in _df.columns:
+    #     raise ValueError("calendar_features: input already has a 'time' column; pass curated data (date, Y)")
+
+    df = _df.copy()
+    df['hour'] = df[TIME_FIELD].dt.hour
+    df['month'] = df[TIME_FIELD].dt.month
+    df['date'] = df[TIME_FIELD].dt.normalize()
+    df['dayofweek'] = df['date'].dt.day_of_week
+
+    df['is_weekend'] = (df['dayofweek'] >= 5).astype(int)
+    df['is_rush_morning'] = ((df['hour'] >= 7) & (df['hour'] <= 9)).astype(int)
+    df['is_rush_evening'] = ((df['hour'] >= 17) & (df['hour'] <= 19)).astype(int)
+    df['hour_sin'] = np.sin(2 * np.pi * df['hour'] / 24)
+    df['hour_cos'] = np.cos(2 * np.pi * df['hour'] / 24)
+
+    # Fixed category sets: the dummy columns don't depend on which values the frame contains
+    # (a one-week forecast still gets every month_*, hour_* and dayofweek_* column).
+    df['month'] = pd.Categorical(df['month'], categories=range(1, 13))
+    df['hour'] = pd.Categorical(df['hour'], categories=range(24))
+    df['dayofweek'] = pd.Categorical(df['dayofweek'], categories=range(7))
+
+    df = pd.get_dummies(df, columns=['month'], drop_first=True, dtype=int)
+    df = pd.get_dummies(df, columns=['hour'], drop_first=True, dtype=int)
+    df = pd.get_dummies(df, columns=['dayofweek'], drop_first=True, dtype=int)
+    return df
 
 
 # LAGS ----------------------------------------------------
