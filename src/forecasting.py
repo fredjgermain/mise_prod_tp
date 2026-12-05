@@ -28,7 +28,6 @@ class ForecastCliDto:
 
 def main(argv: list[str] | None = None) -> int:
     args = tyro.cli(ForecastCliDto, args=argv)
-
     dft, taxi_interval = Ingestor(DEFAULT_DB, TAXI_SOURCE).ingest_curated() 
     start = taxi_interval.upper + pd.Timedelta(hours=1) # 1 hours after the end of taxi curated 
     end = pd.Timestamp.today() + pd.Timedelta(hours=args.horizon) # today + forecasting horizon 

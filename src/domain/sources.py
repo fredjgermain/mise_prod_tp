@@ -11,7 +11,7 @@ TAXI_SOURCE:SourceConfig = SourceConfig(
     time_delta = taxi.TIME_DELTA, 
     raw_schema = taxi.TaxiRawSchema, 
     curated_schema=taxi.TaxiCuratedSchema, 
-    fetcher= None, 
+    fetcher= taxi.taxi_fetcher, 
     transformer=taxi.taxi_transformer, 
     future_fetcher= taxi.taxi_future, 
     )
@@ -23,7 +23,7 @@ WEATHER_SOURCE:SourceConfig = SourceConfig(
     time_delta = weather.TIME_DELTA, 
     raw_schema = weather.WeatherRawSchema, 
     curated_schema=weather.WeatherCuratedSchema, 
-    fetcher= weather.weather_features, 
+    fetcher= weather.weather_fetcher, 
     transformer=weather.weather_transformer, 
     future_fetcher= weather.weather_future, 
     )
@@ -35,7 +35,7 @@ HOLIDAY_SOURCE:SourceConfig = SourceConfig(
     time_delta = holiday.TIME_DELTA, 
     raw_schema = holiday.HolidayRawSchema, 
     curated_schema=holiday.HolidayCuratedSchema, 
-    fetcher= holiday.holiday_features, 
+    fetcher= holiday.holiday_fetcher, 
     transformer=holiday.holiday_transformer, 
     future_fetcher= holiday.holiday_future, 
     ) 
