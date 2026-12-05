@@ -2,13 +2,10 @@ import numpy as np
 import pandas as pd 
 from portion import Interval 
 
-
 from domain.holiday import holiday_features 
 from domain.weather import weather_features 
-#from domain.taxi import calendar_features 
 
 from common.utils import time_range 
-
 
 
 
@@ -45,7 +42,7 @@ def calendar_features(_df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-# LAGS ----------------------------------------------------
+# LAGS ---------------------------------------------------- 
 #Y_NAME = 'Y'
 
 TARGET = 'Y' 
@@ -65,7 +62,6 @@ LAG_COLS = (
 # hours of history needed before an hour for its lag features to be complete:
 # rolling_14d on Y.shift(1) reads the 336 hours before it
 HISTORY_HOURS = max(ROLLING_DAYS) * 24
-
 
 _EWM_ALPHA = 2 / (EWM_SPAN + 1)
 _EWM_WEIGHTS = (1 - _EWM_ALPHA) ** np.arange(HISTORY_HOURS)[::-1]
@@ -115,6 +111,8 @@ def lags_from_end(y: np.ndarray) -> np.ndarray:
 
 # EXOG ---------------------------------------------------- 
 def exog_features(interval:Interval, dfw:pd.DataFrame, dfh:pd.DataFrame) -> pd.DataFrame: 
+    '''
+    '''
     hourly = time_range(interval, '1h') 
 
     _dfh = holiday_features(dfh) 
@@ -134,12 +132,12 @@ def exog_features(interval:Interval, dfw:pd.DataFrame, dfh:pd.DataFrame) -> pd.D
 
 
 
-# TRAINING ================================================
+# TRAINING ================================================ 
 def features_engineering(interval:Interval, dft:pd.DataFrame, dfw:pd.DataFrame, dfh:pd.DataFrame) -> pd.DataFrame: 
     '''Used by training 
     - compute exog_features 
     - computes lags over dataset 
-    - return fully featured engineered dataset  
+    - return fully featured engineered dataset 
     '''
 
     dfexog = exog_features(interval, dfw, dfh) 

@@ -1,7 +1,7 @@
-import domain.weather as weather
-import domain.taxi as taxi
-import domain.holiday as holiday
-from common.domainconfig import DomainConfig
+import domain.weather as weather 
+import domain.taxi as taxi 
+import domain.holiday as holiday 
+from common.domainconfig import DomainConfig 
 
 
 WEATHER_CONFIG = DomainConfig( 

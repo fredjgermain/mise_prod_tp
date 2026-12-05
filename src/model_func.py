@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd 
+import joblib
 from datetime import datetime
 from xgboost import XGBRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
@@ -16,7 +17,7 @@ def split_dataset(dffeatured:pd.DataFrame, time_field:str, split:datetime=None):
     
     trainset = dffeatured[dffeatured['time'] < split].copy() 
     testset = dffeatured[dffeatured['time'] >= split].copy() 
-    return trainset, testset 
+    return trainset, testset, split 
 
 
 def eval(model:XGBRegressor, testset:pd.DataFrame, features:list[str], time_field:str = 'time', target:str = 'Y', pred:str = 'Y_pred', boxlag:int = 24) -> dict: 
@@ -64,4 +65,13 @@ def forecast(model:XGBRegressor, lag_func:LagFunc, Y_past:np.ndarray, X_future:n
             forecasted = np.append(forecasted, y_pred) 
     return forecasted 
 
-# Add method to write and read model 
+
+# Load model ----------------------------------------------
+def load_model(model_path:str) -> tuple[XGBRegressor, list[str]]:
+    '''Load model'''
+    saved = joblib.load(model_path)
+    if saved.get("direct", False):
+        raise ValueError(f"{model_path}: direct model, this pipeline is recursive")
+    model = saved["model"]
+    features = saved['features']
+    return model, features 
