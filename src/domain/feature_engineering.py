@@ -14,6 +14,9 @@ from common.utils import time_range
 # LAGS ----------------------------------------------------
 #Y_NAME = 'Y'
 
+TARGET = 'Y' 
+TIME_FIELD = 'time' 
+
 SHORT_LAGS = [1, 2, 3, 6, 12, 24, 48, 72, 96, 120, 144, 168]
 ROLLING_DAYS = [7, 14]
 EWM_SPAN = 24
@@ -104,8 +107,6 @@ def features_engineering(interval:Interval, dft:pd.DataFrame, dfw:pd.DataFrame, 
     - computes lags over dataset 
     - return fully featured engineered dataset  
     '''
-    TARGET = 'Y' 
-    TIME_FIELD = 'time' 
 
     dfexog = exog_features(interval, dfw, dfh) 
     dflags = lags_compute(dft) 
@@ -115,6 +116,6 @@ def features_engineering(interval:Interval, dft:pd.DataFrame, dfw:pd.DataFrame, 
 
     cols_order = [TIME_FIELD, TARGET, *features] 
     dffeatured = pd.merge(dfexog, dflags, on=TIME_FIELD, how='inner')[cols_order] 
-    return dffeatured, features, TARGET, TIME_FIELD 
+    return dffeatured, features
 
 

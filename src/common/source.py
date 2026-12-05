@@ -12,7 +12,7 @@ type Fetcher = Callable[[Interval], pd.DataFrame]                 # values (real
 type FutureFetcher = Callable[[Interval], pd.DataFrame]                 # values (realized or forecasted) over an interval
 # type Featurer = Callable[[pd.DataFrame], pd.DataFrame]                  # curated -> model columns
 # type LagsAt = Callable[[np.ndarray, int], np.ndarray]                   # (y, i) -> lag values for position i
-
+type LagFunc = Callable[[np.ndarray], np.ndarray]
 
 
 @dataclass(frozen=True) 
