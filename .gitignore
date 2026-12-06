@@ -1,6 +1,8 @@
 # MLflow local store (old file store; the current one is in data/)
 mlruns/
 
+test.csv
+
 # Claude Code session settings
 .claude/
 
