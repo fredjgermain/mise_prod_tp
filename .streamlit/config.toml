@@ -1,0 +1,13 @@
+# Streamlit settings for src/ui/app.py (read when streamlit is started from tp/)
+
+[theme]
+base = "dark"                 # dark by default
+
+[client]
+toolbarMode = "minimal"       # no Deploy button, no main menu (rerun, print, record screen, settings)
+
+[browser]
+gatherUsageStats = false      # don't send usage statistics to Streamlit
+
+[server]
+address = "localhost"         # only this machine can open the app (not the local network)

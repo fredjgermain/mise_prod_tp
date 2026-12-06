@@ -1,3 +1,12 @@
+# MLflow local store (old file store; the current one is in data/)
+mlruns/
+
+# Claude Code session settings
+.claude/
+
+# Streamlit: keep config.toml, never commit secrets
+.streamlit/secrets.toml
+
 .vscode
 .env*
 venv/

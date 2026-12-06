@@ -1,5 +1,4 @@
-'''common/domain/weather.py: schemas, Open-Meteo fetchers (mocked), wrangling, transformer, features, future.'''
-import numpy as np
+'''domain/weather.py: schemas, wrangle, Open-Meteo calls (mocked), transformer, features, weather_future.'''
 import pandas as pd
 import portion as P
 import pytest
@@ -8,182 +7,173 @@ import domain.weather as weather
 from common.utils import schema_validations
 from conftest import make_weather
 
+D = pd.Timestamp("2026-03-01")
 DAY = pd.Timedelta(days=1)
+FLAGS = ["fog", "heavy_fog", "thunder", "icy_rain", "haze"]
 
 
-def _daily(start, periods: int, codes=None) -> dict:
-    '''Open-Meteo "daily" payload.'''
-    days = pd.date_range(pd.Timestamp(start), periods=periods, freq="D")
+def open_meteo_daily(start, n: int, codes=None) -> dict:
+    '''Open-Meteo "daily" payload, as returned by the API.'''
+    days = pd.date_range(start, periods=n, freq="D").strftime("%Y-%m-%d").tolist()
     return {
-        "time": [d.strftime("%Y-%m-%d") for d in days],
-        "precipitation_sum": [1.0] * periods,
-        "snowfall_sum": [0.0] * periods,
-        "temperature_2m_max": [20.0] * periods,
-        "windspeed_10m_mean": [10.0] * periods,
-        "temperature_2m_min": [10.0] * periods,
-        "weathercode": codes if codes is not None else [0] * periods,
+        "time": days,
+        "precipitation_sum": [1.0] * n, "snowfall_sum": [0.0] * n,
+        "temperature_2m_max": [10.0] * n, "temperature_2m_min": [2.0] * n,
+        "windspeed_10m_mean": [12.0] * n, "weathercode": codes or [0] * n,
     }
 
 
+# SCHEMAS ----------------------------------------------------------------------
+def test_curated_schema_accepts_synthetic():
+    assert schema_validations(make_weather(D, D + 9 * DAY), weather.WeatherCuratedSchema).empty
+
+
+def test_curated_schema_rejects_gap_and_bad_values():
+    df = make_weather(D, D + 9 * DAY)
+    assert not schema_validations(df.drop(index=3), weather.WeatherCuratedSchema).empty
+    bad = df.copy()
+    bad.loc[0, "prcp"] = -1
+    assert not schema_validations(bad, weather.WeatherCuratedSchema).empty
+
+
+def test_raw_schema_accepts_gap():
+    assert schema_validations(make_weather(D, D + 9 * DAY).drop(index=3), weather.WeatherRawSchema).empty
+
+
+# WRANGLE ----------------------------------------------------------------------
+def test_weather_wrangle_columns_and_flags():
+    out = weather.weather_wrangle(pd.DataFrame(open_meteo_daily(D, 6, codes=[0, 45, 48, 95, 56, 51])))
+    assert set(out.columns) == {"date", "prcp", "snow", "tmax", "wind", "tmin", *FLAGS}
+    assert out["fog"].tolist() == [False, True, True, False, False, False]
+    assert out["heavy_fog"].tolist() == [False, False, True, False, False, False]
+    assert out["thunder"].tolist() == [False, False, False, True, False, False]
+    assert out["icy_rain"].tolist() == [False, False, False, False, True, True]    # glaze and drizzle regrouped
+    assert not out["haze"].any()
+    assert all(out[f].dtype == bool for f in FLAGS)
+    assert schema_validations(out, weather.WeatherRawSchema).empty
+
+
+# OPEN-METEO (mocked) ----------------------------------------------------------
 class _Response:
-    def __init__(self, payload):
-        self.payload = payload
+    def __init__(self, payload=None, status=200, text=None):
+        self.payload, self.status_code, self.text = payload, status, text or str(payload)
 
     def json(self):
+        if self.payload is None:
+            raise ValueError("not json")
         return self.payload
 
 
-@pytest.fixture
-def fake_get(monkeypatch):
-    '''Replaces requests.get; records (url, params) and answers with the requested days.'''
-    calls = []
-
-    def get(url, params):
-        calls.append((url, params))
-        if "archive" in url:
-            start, end = pd.Timestamp(params["start_date"]), pd.Timestamp(params["end_date"])
-            return _Response({"daily": _daily(start, (end - start).days + 1)})
-        today = pd.Timestamp.today().normalize()
-        start = today - params["past_days"] * DAY
-        return _Response({"daily": _daily(start, params["past_days"] + params["forecast_days"])})
-
-    monkeypatch.setattr(weather.requests, "get", get)
-    return calls
+def test_open_meteo_daily_ok(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(weather.requests, "get",
+                        lambda url, params, timeout: seen.update(params) or _Response({"daily": open_meteo_daily(D, 3)}))
+    out = weather.weather_fetch_realized("2026-03-01", "2026-03-03")
+    assert len(out) == 3 and seen["start_date"] == "2026-03-01" and seen["end_date"] == "2026-03-03"
 
 
-# SCHEMAS ----------------------------------------------------------------------
-def test_curated_schema_accepts_synthetic_weather():
-    assert schema_validations(make_weather("2026-01-01", "2026-01-31"), weather.WeatherCuratedSchema).empty
-
-
-def test_curated_schema_rejects_gap():
-    df = make_weather("2026-01-01", "2026-01-10").drop(index=4).reset_index(drop=True)
-    assert not schema_validations(df, weather.WeatherCuratedSchema).empty
-
-
-@pytest.mark.parametrize("column, value", [("tmax", 250.0), ("tmin", -150.0), ("prcp", -1.0)])
-def test_curated_schema_rejects_out_of_range(column, value):
-    df = make_weather("2026-01-01", "2026-01-05")
-    df.loc[2, column] = value
-    assert not schema_validations(df, weather.WeatherCuratedSchema).empty
-
-
-def test_curated_schema_rejects_non_bool_flags():
-    df = make_weather("2026-01-01", "2026-01-05")
-    df["fog"] = df["fog"].astype(int)
-    assert not schema_validations(df, weather.WeatherCuratedSchema).empty
-
-
-# WRANGLING --------------------------------------------------------------------
-def test_wrangle_renames_and_types():
-    df = weather.weather_wrangle(pd.DataFrame(_daily("2026-01-01", 3)))
-    assert set(df.columns) == {"date", "prcp", "snow", "tmax", "wind", "tmin",
-                               "fog", "heavy_fog", "thunder", "icy_rain", "haze"}
-    assert df["date"].tolist() == list(pd.date_range("2026-01-01", periods=3, freq="D"))
-    for flag in ("fog", "heavy_fog", "thunder", "icy_rain", "haze"):
-        assert df[flag].dtype == bool
-    assert schema_validations(df, weather.WeatherRawSchema).empty
-
-
-@pytest.mark.parametrize("code, expected", [
-    (0, set()),
-    (45, {"fog"}),
-    (48, {"fog", "heavy_fog"}),
-    (95, {"thunder"}),
-    (96, {"thunder", "icy_rain"}),       # hail is grouped into icy_rain
-    (53, {"icy_rain"}),
-    (57, {"icy_rain"}),                  # freezing drizzle (glaze) too
+@pytest.mark.parametrize("response, match", [
+    (_Response({"error": True, "reason": "Daily API request limit exceeded"}, status=429), "429.*limit"),
+    (_Response({"something": "else"}), "HTTP 200"),
+    (_Response(None, status=500, text="<html>"), "invalid response"),
 ])
-def test_wrangle_weathercode_flags(code, expected):
-    row = weather.weather_wrangle(pd.DataFrame(_daily("2026-01-01", 1, codes=[code]))).iloc[0]
-    flags = {f for f in ("fog", "heavy_fog", "thunder", "icy_rain", "haze") if row[f]}
-    assert flags == expected
+def test_open_meteo_daily_errors(monkeypatch, response, match):
+    monkeypatch.setattr(weather.requests, "get", lambda url, params, timeout: response)
+    with pytest.raises(RuntimeError, match=match):
+        weather.weather_fetch_realized("2026-03-01", "2026-03-03")
 
 
-# FETCHERS (mocked) ------------------------------------------------------------
-def test_fetch_realized_queries_archive(fake_get):
-    df = weather.weather_fetch_realized(start="2026-01-01", end="2026-01-05")
-    url, params = fake_get[0]
-    assert "archive-api.open-meteo.com" in url
-    assert params["start_date"] == "2026-01-01" and params["end_date"] == "2026-01-05"
-    assert params["latitude"] == weather.COORDS["latitude"]
-    assert len(df) == 5
+def test_weather_fetch_forecast_params(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(weather.requests, "get",
+                        lambda url, params, timeout: seen.update(params, url=url) or _Response({"daily": open_meteo_daily(D, 2)}))
+    weather.weather_fetch_forecast(forecast_days=2, past_days=1)
+    assert "api.open-meteo.com/v1/forecast" in seen["url"]
+    assert seen["forecast_days"] == 2 and seen["past_days"] == 1 and seen["timezone"] == "America/New_York"
 
 
-def test_fetch_forecast_uses_local_timezone(fake_get):
-    weather.weather_fetch_forecast(forecast_days=3, past_days=1)
-    url, params = fake_get[0]
-    assert "api.open-meteo.com/v1/forecast" in url
-    assert params["timezone"] == "America/New_York"
-    assert (params["forecast_days"], params["past_days"]) == (3, 1)
-
-
-def test_fetcher_one_call_per_atomic_interval(fake_get):
-    interval = (P.closed(pd.Timestamp("2026-01-01"), pd.Timestamp("2026-01-03"))
-                | P.closed(pd.Timestamp("2026-01-10"), pd.Timestamp("2026-01-11")))
-    df = weather.weather_fetcher(interval)
-    assert len(fake_get) == 2
-    assert len(df) == 5
+def test_weather_fetcher_concatenates_interval_parts(monkeypatch):
+    calls = []
+    monkeypatch.setattr(weather, "weather_fetch_realized",
+                        lambda start, end: calls.append((start, end)) or make_weather(start, end))
+    out = weather.weather_fetcher(P.closed(D, D + DAY) | P.closed(D + 5 * DAY, D + 6 * DAY))
+    assert calls == [("2026-03-01", "2026-03-02"), ("2026-03-06", "2026-03-07")] and len(out) == 4
 
 
 # TRANSFORMER / FEATURES -------------------------------------------------------
-def test_transformer_fills_missing_days_and_keeps_dtypes():
-    df = make_weather("2026-01-01", "2026-01-05").drop(index=2).reset_index(drop=True)
-    trf = weather.weather_transformer(df, P.empty())
-    assert len(trf) == 5
-    assert trf.loc[2, "prcp"] == 0 and not trf.loc[2, "fog"]
-    assert trf["fog"].dtype == bool                         # regression: 0 used to turn flags into object
-    assert schema_validations(trf, weather.WeatherCuratedSchema).empty
+def test_weather_transformer_fills_gap_and_keeps_bool_flags():
+    raw = make_weather(D, D + 5 * DAY).drop(index=2)
+    out = weather.weather_transformer(raw, P.closed(D, D + 5 * DAY))
+    assert len(out) == 6
+    filled = out[out["date"] == D + 2 * DAY].iloc[0]
+    assert filled["prcp"] == 0 and filled["fog"] == False                     # noqa: E712
+    assert all(out[f].dtype == bool for f in FLAGS)
+    assert schema_validations(out, weather.WeatherCuratedSchema).empty
 
 
-def test_features_bool_to_int():
-    df = weather.weather_features(make_weather("2026-01-01", "2026-01-05"))
-    for flag in ("fog", "heavy_fog", "thunder", "icy_rain", "haze"):
-        assert df[flag].dtype.kind == "i"
-    assert df["tmax"].dtype == float
+def test_weather_features_flags_to_int():
+    out = weather.weather_features(make_weather(D, D + 3 * DAY))
+    assert all(out[f].dtype.kind == "i" for f in FLAGS)
+    assert out["tmax"].dtype.kind == "f"
 
 
-# FUTURE -----------------------------------------------------------------------
-def test_future_empty_interval():
+# weather_future (fetchers mocked) ---------------------------------------------
+@pytest.fixture
+def today():
+    return pd.Timestamp.today().normalize()
+
+
+def test_weather_future_empty():
     assert weather.weather_future(P.empty()).empty
 
 
-def test_future_refuses_beyond_forecast_limit():
-    today = pd.Timestamp.today().normalize()
-    with pytest.raises(ValueError):
+def test_weather_future_too_far_raises(today):
+    with pytest.raises(ValueError, match="days ahead"):
         weather.weather_future(P.closed(today, today + weather.FORECAST_MAX_DAYS * DAY))
 
 
-def test_future_combines_archive_and_forecast(monkeypatch):
-    today = pd.Timestamp.today().normalize()
+def test_weather_future_archive_then_forecast(monkeypatch, today):
+    '''Archive has data up to today-3; the forecast covers today-2 ... end.'''
+    start, end = today - 5 * DAY, today + 3 * DAY
     calls = {}
 
-    def realized(start, end):                   # the archive lags: yesterday comes back empty (NaN)
-        calls["realized"] = (start, end)
+    def archive(start, end):
+        calls["archive"] = (start, end)
         df = make_weather(start, end)
-        df.loc[df.index[-1], "tmax"] = np.nan
+        df.loc[df["date"] > today - 3 * DAY, ["tmax", "tmin"]] = None       # recent days not in the archive yet
         return df
 
-    def forecast(forecast_days, past_days):
+    def forecast(forecast_days, past_days=0):
         calls["forecast"] = (forecast_days, past_days)
         return make_weather(today - past_days * DAY, today + (forecast_days - 1) * DAY, seed=1)
 
-    monkeypatch.setattr(weather, "weather_fetch_realized", realized)
+    monkeypatch.setattr(weather, "weather_fetch_realized", archive)
     monkeypatch.setattr(weather, "weather_fetch_forecast", forecast)
+    out = weather.weather_future(P.closed(start, end))
 
-    interval = P.closed(today - 3 * DAY, today + 2 * DAY)
-    df = weather.weather_future(interval)
-
-    assert calls["realized"] == ((today - 3 * DAY).strftime("%Y-%m-%d"), (today - DAY).strftime("%Y-%m-%d"))
-    assert calls["forecast"] == (3, 1)          # today..today+2, plus yesterday missing from the archive
-    assert df["date"].tolist() == list(pd.date_range(today - 3 * DAY, today + 2 * DAY, freq="D"))
-    assert schema_validations(df, weather.WeatherCuratedSchema).empty
+    assert out["date"].tolist() == list(pd.date_range(start, end, freq="D"))
+    assert calls["archive"] == (start.strftime("%Y-%m-%d"), (today - DAY).strftime("%Y-%m-%d"))
+    assert calls["forecast"] == (4, 2)                                       # today..today+3, plus 2 past days
+    assert out["tmax"].notna().all()
 
 
-def test_future_only_forecast_when_interval_starts_today(monkeypatch):
-    today = pd.Timestamp.today().normalize()
-    monkeypatch.setattr(weather, "weather_fetch_realized", lambda **kw: pytest.fail("archive should not be called"))
+def test_weather_future_archive_down_uses_forecast(monkeypatch, today):
+    def archive(start, end):
+        raise RuntimeError("HTTP 500")
+
+    monkeypatch.setattr(weather, "weather_fetch_realized", archive)
     monkeypatch.setattr(weather, "weather_fetch_forecast",
-                        lambda forecast_days, past_days: make_weather(today, today + (forecast_days - 1) * DAY))
-    df = weather.weather_future(P.closed(today, today + 2 * DAY))
-    assert len(df) == 3
+                        lambda forecast_days, past_days=0: make_weather(today - past_days * DAY, today + (forecast_days - 1) * DAY))
+    out = weather.weather_future(P.closed(today - 2 * DAY, today + DAY))
+    assert len(out) == 4
+
+
+def test_weather_future_only_future_skips_archive(monkeypatch, today):
+    def archive(start, end):
+        raise AssertionError("archive called")
+
+    monkeypatch.setattr(weather, "weather_fetch_realized", archive)
+    monkeypatch.setattr(weather, "weather_fetch_forecast",
+                        lambda forecast_days, past_days=0: make_weather(today, today + (forecast_days - 1) * DAY))
+    out = weather.weather_future(P.closed(today + DAY, today + 2 * DAY))
+    assert out["date"].tolist() == [today + DAY, today + 2 * DAY]

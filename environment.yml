@@ -25,4 +25,6 @@ dependencies:
       - pytest
       - ipykernel
       - python-dotenv
+      - streamlit 
+      - plotly
       - tyro # for cli parsing 
