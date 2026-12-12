@@ -15,3 +15,4 @@ test.csv
 *.ipynb
 .env*
 environment*.yml
+.streamlit/secrets.toml

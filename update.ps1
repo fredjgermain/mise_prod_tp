@@ -21,6 +21,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true      # a failing az command stops the script
+$env:PYTHONIOENCODING = "utf-8"                       # Windows: az crashes on some characters of the build logs
 Push-Location $PSScriptRoot                           # the image is built from the repository root
 $Jobs = "bootstrap", "etl", "forecast", "drift", "train"
 $Apps = "mlflow", "ui"                                # never "postgres"

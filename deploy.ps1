@@ -1,7 +1,7 @@
 #Requires -Version 7.3
 <#
 .SYNOPSIS
-    Deploys the taxi demand project to Azure in one resource group, then starts the first load.
+    Deploys the taxi demand project to Azure, in one resource group. Then run ./run.ps1 for the first load.
 
 .DESCRIPTION
     Creates a container registry (images built in Azure, no Docker needed), a storage account (MLflow artifacts),
@@ -33,6 +33,7 @@ $PreferredLocations = @("swedencentral", "francecentral", "canadacentral", "east
 
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true      # a failing az command stops the script
+$env:PYTHONIOENCODING = "utf-8"                       # Windows: az crashes on some characters of the build logs
 Push-Location $PSScriptRoot                           # the image is built from the repository root
 $started = Get-Date
 

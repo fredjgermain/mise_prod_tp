@@ -133,7 +133,7 @@ Four PowerShell scripts, at the root of the repository:
 
 1. Open **Cloud Shell** in the [Azure portal](https://portal.azure.com) (the `>_` icon), and choose **PowerShell**. `az`, `git` and PowerShell are already installed, and you're already logged in.
 
-   To use your own machine instead: install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell), then run `az login`. Run the script from PowerShell 7 (`pwsh`), not Windows PowerShell 5.1. On Windows, first run `$env:PYTHONIOENCODING = "utf-8"` in the same window: otherwise `az` can crash while showing the image build logs.
+   To use your own machine instead: install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell), then run `az login`. Run the script from PowerShell 7 (`pwsh`), not Windows PowerShell 5.1.
 
 2. Get the code, then run the script:
 
