@@ -195,7 +195,9 @@ def weather_transformer(data:pd.DataFrame, _:Interval) -> pd.DataFrame:
     dtypes = trf.dtypes                      # bool flags stay bool
 
     days = pd.date_range(start=trf.index.min(), end=trf.index.max(), freq="D")
-    trf = trf.reindex(days, fill_value=0).astype(dtypes)     # 0 -> False for the flags
+    fill = pd.DataFrame({c: (False if dtypes[c] == bool else 0) for c in trf.columns},     # issue 9: False for the flags,
+                        index=days.difference(trf.index))                              # 0 elsewhere, on missing days only
+    trf = pd.concat([trf, fill]).sort_index().astype(dtypes)
     trf.index.name = TIME_FIELD
     return trf.reset_index()
 

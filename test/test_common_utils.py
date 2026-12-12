@@ -1,13 +1,33 @@
-'''common/utils.py: cut_interval, time_range, schema_validations, split_dataset.'''
+'''common/utils.py: cut_interval, snap_interval, time_range, schema_validations, split_dataset.'''
 import pandas as pd
 import pandera.pandas as pa
 import portion as P
 import pytest
 from pandera.typing import Series
 
-from common.utils import cut_interval, schema_validations, split_dataset, time_range
+from common.utils import cut_interval, schema_validations, snap_interval, split_dataset, time_range
 
 D = pd.Timestamp("2026-01-10")
+
+
+# snap_interval ----------------------------------------------------------------
+@pytest.mark.parametrize("step", ["1D", pd.Timedelta(days=1)])
+def test_snap_interval_hourly_to_days(step):
+    '''Issue 1: an hourly interval starting mid-day must keep the day it starts in.'''
+    snapped = snap_interval(P.closed(pd.Timestamp("2026-12-04 18:00"), pd.Timestamp("2026-12-06 05:00")), step)
+    assert snapped == P.closed(pd.Timestamp("2026-12-04"), pd.Timestamp("2026-12-06"))
+
+
+@pytest.mark.parametrize("interval, step", [
+    (P.closed(D, D + pd.Timedelta(days=3)), "1D"),
+    (P.closed(D + pd.Timedelta(hours=5), D + pd.Timedelta(hours=9)), "1h"),
+])
+def test_snap_interval_unchanged_on_its_grid(interval, step):
+    assert snap_interval(interval, step) == interval
+
+
+def test_snap_interval_empty():
+    assert snap_interval(P.empty(), "1D").empty
 
 
 # cut_interval -----------------------------------------------------------------

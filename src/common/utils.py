@@ -6,6 +6,12 @@ from datetime import datetime
 import pandera.pandas as pa 
 
 
+def snap_interval(interval: Interval, step: str) -> Interval:
+    '''Closed interval from the step containing interval.lower to the one containing interval.upper.
+    [2026-12-04 18:00, 2026-12-06 05:00] with '1D' -> [2026-12-04, 2026-12-06]. Unchanged on its own grid.'''
+    if interval.empty:
+        return interval
+    return P.closed(pd.Timestamp(interval.lower).floor(step), pd.Timestamp(interval.upper).floor(step))
 
 
 def split_dataset(featured: pd.DataFrame, split_time: datetime) -> tuple[pd.DataFrame, pd.DataFrame]:

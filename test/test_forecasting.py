@@ -98,7 +98,15 @@ def test_main_rejects_model_with_other_features(trained, tmp_path):
     saved = joblib.load(model_out)
     joblib.dump(saved | {"features": saved["features"][::-1]}, tmp_path / "reversed.joblib")
     with pytest.raises(ValueError, match="features don't match"):
-        forecasting.main(["--db", str(db), "--model", str(tmp_path / "reversed.joblib"), "--no-fetch-future", "--no-log"])
+        forecasting.main(["--db", str(db), "--model", str(tmp_path / "reversed.joblib"), "--horizon", "5",
+                          "--no-fetch-future", "--no-log"])
+
+
+def test_main_missing_exog_raises(trained):
+    '''Issue 8: 12 days ahead with only 10 days of stored weather must fail, not end the forecast early.'''
+    db, _, model_out = trained
+    with pytest.raises(ValueError, match="exogenous features missing"):
+        forecasting.main(["--db", str(db), "--model", str(model_out), "--horizon", str(24 * 12), "--no-fetch-future", "--no-log"])
 
 
 def test_main_without_champion_fails(recent_db, mlflow_store):
@@ -107,10 +115,6 @@ def test_main_without_champion_fails(recent_db, mlflow_store):
         forecasting.main(["--db", str(db), "--horizon", "5", "--no-fetch-future", "--no-log"])
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: when taxi data ends before 23:00, Ingestor.ingest keeps only the daily "
-                                       "weather/holiday rows whose midnight is inside the hourly interval, so the first "
-                                       "day's hours are dropped and X_future no longer starts right after Y_past "
-                                       "(lags and exog misaligned)")
 def test_main_taxi_ending_mid_day(trained, tmp_path):
     _, _, model_out = trained
     end = pd.Timestamp.now().normalize() - pd.Timedelta(hours=7)          # yesterday 17:00

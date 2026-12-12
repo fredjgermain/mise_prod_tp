@@ -14,12 +14,13 @@ import pandas as pd
 from mlflow import MlflowClient
 from mlflow.exceptions import MlflowException
 
+from common.ports import IRepository
 from common.ingestor import Ingestor
+from infra.factory import make_repository 
 from common.tracking import DEFAULT_TRACKING_URI, FORECAST_EXPERIMENT, MODEL_NAME
 from domain.sources import HOLIDAY_SOURCE, TAXI_SOURCE, WEATHER_SOURCE
 from etl.quarantine import QUARANTINE_TABLE
 from etl.report import REPORT_TABLE
-from infra.local_repository import LocalRepository
 from init_db import DEFAULT_DB
 
 DRIFT_EXPERIMENT = "taxi-drift"                     # same name as in drift.py (not imported: it loads scipy and matplotlib)
@@ -50,7 +51,8 @@ def run_url(run) -> str:
 # CURATED DATA (local.db) ------------------------------------------------------
 def curated(source: str, db: Path = DEFAULT_DB) -> pd.DataFrame:
     '''Curated table of a source ("taxi", "weather", "holiday"), sorted and validated.'''
-    df, _ = Ingestor(db, SOURCES[source]).ingest_curated()
+    repo:IRepository = make_repository(db) 
+    df, _ = Ingestor(repo, SOURCES[source]).ingest_curated()
     return df
 
 
@@ -81,7 +83,7 @@ def filled_ratio(report: pd.Series) -> float | None:
 
 
 def _table(table: str, db: Path) -> pd.DataFrame:
-    repo = LocalRepository(str(db))
+    repo = make_repository(db)                      # SQLite file, or PostgreSQL when DATABASE_URL is set
     return pd.DataFrame(repo.read(table)) if repo.has_table(table) else pd.DataFrame()
 
 

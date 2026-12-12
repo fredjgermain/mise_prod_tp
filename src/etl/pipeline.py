@@ -197,7 +197,7 @@ class ETLPipeline:
         # post validation 
         #invalids = self._validations(trf, self.config.curated_schema) 
         invalids = schema_validations(trf, self.config.curated_schema) 
-        self._quarantine(trf.loc[invalids.index]) # if not empty raise exception and block transformation 
+        self._quarantine(to_quarantine(trf, invalids, self.context.run_id))  # issue 4: raises if any row is invalid, blocks the load
         return trf
 
 

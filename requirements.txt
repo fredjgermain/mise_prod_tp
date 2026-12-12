@@ -1,21 +1,35 @@
-# Same packages as the pip: section of environment.yml (Python 3.12, see setup_uv.md)
-pandas
-pandera[pandas]
-numpy
-pyarrow
-portion
-pydantic
-requests
-supabase
-holidays
-flask
-matplotlib
-seaborn
-xgboost
-scikit-learn
-statsmodels
-sqlalchemy
-mlflow
-pytest
-ipykernel
-python-dotenv
+# Runtime packages of src/ (Docker image, Azure). Python 3.12.
+# Pinned to the versions of the mise_prod_tp environment (2026-12-11): the champion model is loaded
+# by the same libraries that trained it. Tests: requirements-dev.txt.
+
+# data
+pandas==3.1.2
+pandera[pandas]==0.36.0
+numpy==2.5.5
+pyarrow==26.0.1              # read TLC parquet files
+portion==2.6.3
+requests==2.34.2
+holidays==0.110
+sqlalchemy==2.0.52
+
+# model
+xgboost==3.4.1
+scikit-learn==1.9.1
+statsmodels==0.15.0
+scipy==1.18.1                # drift.py (also a dependency of scikit-learn and statsmodels)
+joblib==1.6.0
+matplotlib==3.11.2           # figures logged to MLflow
+
+# tracking: one version for the 3 MLflow packages, the same as the MLflow server
+mlflow==3.17.2
+mlflow-skinny==3.17.2
+mlflow-tracing==3.17.2
+
+# scripts and UI
+tyro==1.0.17
+streamlit==1.68.0
+plotly==7.2.0
+
+# Azure only: PostgreSQL driver, MLflow artifacts in Blob Storage (not needed locally)
+psycopg2-binary==2.9.13
+azure-storage-blob==12.31.1

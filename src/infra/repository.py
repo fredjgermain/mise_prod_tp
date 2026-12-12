@@ -1,10 +1,12 @@
 
 # Adapter for IRepository made with Claude
 from common.ports import IRepository, IRepositoryError, Filter
-
-from sqlalchemy import (Engine, MetaData, Table,
+import pandera.pandas as pa
+from sqlalchemy import (Boolean, Column, DateTime, Engine, Float, Integer, MetaData, String, Table,
                         delete, insert, select, update, inspect)
-from sqlalchemy.dialects.postgresql import insert as upsert_insert  # or .postgresql or .sqlite
+from sqlalchemy.dialects.postgresql import insert as upsert_insert
+
+_SQL_TYPES = {"bool": Boolean, "int64": Integer, "float64": Float, "datetime64[ns]": DateTime}
 
 
 
@@ -24,7 +26,18 @@ class Repository(IRepository):
 
     def _run(self, stmt, params=None) -> list[dict]:
         with self.engine.begin() as conn:
-            return [dict(r) for r in conn.execute(stmt, params or {}).mappings()]
+            # str(k): SQLAlchemy returns quoted_name keys, which sklearn doesn't accept as column names
+            return [{str(k): v for k, v in r.items()} for r in conn.execute(stmt, params or {}).mappings()]
+
+    def create_table(self, table: str, schema: type[pa.DataFrameModel], primary_key: list[str]) -> None:
+        '''Create a table from a schema (no-op if it exists).'''
+        if self.has_table(table):
+            return
+        columns = [
+            Column(name, _SQL_TYPES.get(str(col.dtype), String), primary_key=name in primary_key)
+            for name, col in schema.to_schema().columns.items()
+        ]
+        Table(table, self.meta, *columns).create(self.engine)
 
 
     # Public methods ------------------------------------------
@@ -37,8 +50,9 @@ class Repository(IRepository):
         t = self._table(table)
         return self._run(insert(t).returning(t), data)
 
-    def read(self, table: str, filter: Filter | None = None) -> list[dict]:
-        stmt = select(self._table(table))
+    def read(self, table: str, filter: Filter | None = None, columns: list[str] | None = None) -> list[dict]:
+        t = self._table(table)
+        stmt = select(*(t.c[k] for k in columns)) if columns else select(t)
         return self._run(stmt if filter is None else stmt.where(filter))
 
     def update(self, table: str, filter: Filter, data: dict) -> list[dict]:
@@ -61,6 +75,7 @@ class Repository(IRepository):
         t = self._table(table)
         stmt = delete(t).returning(t)
         return self._run(stmt if filter is None else stmt.where(filter))
+
 
 
 """

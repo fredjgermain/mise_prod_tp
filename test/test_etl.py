@@ -80,6 +80,25 @@ def test_init_repo_creates_tables_and_reset_deletes(tmp_path):
     reset_db(db)                                                     # missing file: no error
 
 
+def test_reset_db_refuses_with_database_url(tmp_path, monkeypatch):
+    '''--reset must never touch the server database (Azure): it only deletes the local SQLite file.'''
+    db = tmp_path / "x.db"
+    db.write_bytes(b"")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db.example.test:5432/taxi")
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        reset_db(db)
+    assert db.exists()
+
+
+def test_init_repo_uses_database_url(tmp_path, monkeypatch):
+    '''With DATABASE_URL, the tables are created in that database and the --db path is ignored.'''
+    server = tmp_path / "server.db"                                  # any SQLAlchemy URL stands in for PostgreSQL
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{server.as_posix()}")
+    repo = init_repo(tmp_path / "ignored.db", [(report.REPORT_TABLE, report.ETLReportSchema, [report.REPORT_PK])])
+    assert repo.has_table(report.REPORT_TABLE)
+    assert server.exists() and not (tmp_path / "ignored.db").exists()
+
+
 # PIPELINE ---------------------------------------------------------------------
 TABLES = [
     (TAXI_SOURCE.raw_table, TAXI_SOURCE.raw_schema, ["time"]),
@@ -185,8 +204,6 @@ def test_run_transformer_error(tmp_path):
     assert isinstance(result.error, TransformationError) and "transformation" in str(result.error)
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: post-validation quarantines trf.loc[invalids.index] (rows of the "
-                                       "failure table, not of trf) instead of to_quarantine(trf, invalids, run_id)")
 def test_run_post_validation_quarantines_with_payload(tmp_path):
     def negative_after(data, interval):
         out = TAXI_SOURCE.transformer(data, interval)

@@ -31,3 +31,11 @@ note.md
 todo.md
 issues.md
 notes/
+
+# Safety nets: databases, models and MLflow stores outside data/ and artifacts/
+*.db
+*.joblib
+mlartifacts/
+
+# Logs
+*.log

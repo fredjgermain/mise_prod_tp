@@ -1,4 +1,4 @@
-'''infra/: LocalRepository (SQLite file) and Repository (SQLAlchemy engine; tested on SQLite, without upsert).'''
+'''infra/: LocalRepository (SQLite file), Repository (SQLAlchemy engine; tested on SQLite, without upsert) and the factory.'''
 import pandas as pd
 import pandera.pandas as pa
 import pytest
@@ -6,6 +6,7 @@ from pandera.typing import Series
 from sqlalchemy import column as c
 from sqlalchemy import create_engine, inspect
 
+from infra import factory
 from infra.local_repository import LocalRepository, LocalRepositoryError
 from infra.repository import Repository
 
@@ -120,15 +121,51 @@ def test_repository_create_read_update_delete(sql_repo):
     assert len(sql_repo.read("t")) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="GAP: Repository.read has no `columns` argument, but ETLPipeline._raw_interval "
-                                       "and etl_orchestration.log_report call read(table, columns=[...])")
 def test_repository_read_columns(sql_repo):
     sql_repo.create("t", ROWS)
     assert sql_repo.read("t", columns=["Y"]) == [{"Y": 1}, {"Y": 2}]
 
 
-@pytest.mark.xfail(strict=True, reason="GAP: Repository.create_table is the empty IRepository stub (init_repo needs it to use PostgreSQL)")
 def test_repository_create_table(tmp_path):
     repo = Repository(create_engine(f"sqlite:///{tmp_path / 'r2.db'}"))
     repo.create_table("t", _Schema, ["time"])
-    assert repo.has_table("t")
+    repo.create_table("t", _Schema, ["time"])                       # idempotent
+    cols = {col["name"]: (str(col["type"]), col["primary_key"]) for col in inspect(repo.engine).get_columns("t")}
+    assert cols["time"] == ("DATETIME", 1) and cols["Y"][0] == "INTEGER" and cols["name"][0] == "VARCHAR"
+
+
+def test_repository_read_returns_str_keys(sql_repo):
+    sql_repo.create("t", ROWS)
+    assert all(type(k) is str for k in sql_repo.read("t")[0])         # issue 7: no quoted_name keys
+
+
+# factory ----------------------------------------------------------------------
+@pytest.fixture
+def no_database_url(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
+def test_make_repository_local_by_default(tmp_path, no_database_url):
+    repo = factory.make_repository(tmp_path / "local.db")
+    assert isinstance(repo, LocalRepository)
+    assert str(repo.engine.url).endswith("local.db")
+
+
+def test_make_repository_uses_database_url(tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'remote.db').as_posix()}"           # any SQLAlchemy URL: PostgreSQL on Azure
+    monkeypatch.setenv("DATABASE_URL", url)
+    repo = factory.make_repository(tmp_path / "ignored.db")
+    assert isinstance(repo, Repository) and str(repo.engine.url) == url
+    assert factory.make_repository(tmp_path / "other.db").engine is repo.engine      # one engine per URL
+    assert not (tmp_path / "ignored.db").exists()
+
+
+def test_describe_db_local(tmp_path, no_database_url):
+    assert factory.describe_db(tmp_path / "local.db") == (tmp_path / "local.db").resolve().as_uri()
+
+
+def test_describe_db_hides_password(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:s3cret@db.example.test:5432/taxi?sslmode=require")
+    described = factory.describe_db("ignored.db")
+    assert "s3cret" not in described
+    assert described.startswith("postgresql://user:***@db.example.test:5432/taxi")

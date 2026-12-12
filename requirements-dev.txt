@@ -1,0 +1,3 @@
+# Runtime packages + tests (CI, local development). Not installed in the Docker image.
+-r requirements.txt
+pytest==9.2.0

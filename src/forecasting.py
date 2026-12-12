@@ -14,7 +14,9 @@ import mlflow.xgboost
 
 import tyro
 
+from common.ports import IRepository
 from common.ingestor import Ingestor
+from infra.factory import make_repository 
 from common.tracking import FORECAST_EXPERIMENT, MODEL_NAME, alias_version, setup_mlflow
 from domain.sources import TAXI_SOURCE, WEATHER_SOURCE, HOLIDAY_SOURCE
 from domain.feature_engineering import exog_features, lags_from_end, LAG_COLS, TARGET, TIME_FIELD
@@ -50,15 +52,21 @@ def main(argv: list[str] | None = None) -> int:
     setup_mlflow(FORECAST_EXPERIMENT)
     t0 = time.perf_counter()
 
-    dft, taxi_interval = Ingestor(args.db, TAXI_SOURCE).ingest_curated()
+    repo:IRepository = make_repository(args.db) 
+    dft, taxi_interval = Ingestor(repo, TAXI_SOURCE).ingest_curated()
     now = pd.Timestamp.now().floor("h")
     start = taxi_interval.upper + pd.Timedelta(hours=1)        # 1 hour after the end of taxi curated
     end = now + pd.Timedelta(hours=args.horizon)               # now + forecasting horizon
     future_interval = P.closed(start, end)
 
-    dfw = Ingestor(args.db, WEATHER_SOURCE).ingest(future_interval, block_future=not args.fetch_future)
-    dfh = Ingestor(args.db, HOLIDAY_SOURCE).ingest(future_interval, block_future=not args.fetch_future)
+    dfw = Ingestor(repo, WEATHER_SOURCE).ingest(future_interval, block_future=not args.fetch_future)
+    dfh = Ingestor(repo, HOLIDAY_SOURCE).ingest(future_interval, block_future=not args.fetch_future)
     X_future = exog_features(future_interval, dfw, dfh)
+    expected = pd.date_range(start, end, freq="h")             # issue 8: every hour must have its exogenous features
+    if not X_future[TIME_FIELD].reset_index(drop=True).equals(pd.Series(expected, name=TIME_FIELD)):
+        missing = expected.difference(X_future[TIME_FIELD])
+        raise ValueError(f"exogenous features missing for {len(missing)} hour(s) from {missing.min()} "
+                         f"(weather/holidays not stored that far? try without --no-fetch-future)")
 
     model, features, version = load(args.model)
     exog_cols = features[len(LAG_COLS):]                       # training order: lags first, then exog

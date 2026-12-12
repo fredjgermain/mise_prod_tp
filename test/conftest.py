@@ -88,6 +88,18 @@ def no_network(monkeypatch):
     monkeypatch.setattr(requests.Session, "request", blocked)
 
 
+@pytest.fixture(autouse=True)
+def local_database(monkeypatch):
+    '''
+    Tests always use temporary SQLite files: a DATABASE_URL left in your shell (e.g. after testing
+    against Azure PostgreSQL) must never send the suite to a real server. Tests of the factory set it themselves.
+    '''
+    from infra import factory
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    yield
+    factory._engine.cache_clear()                            # engines created by a test don't leak into the next
+
+
 @pytest.fixture
 def repo(tmp_path) -> LocalRepository:
     return LocalRepository(str(tmp_path / "test.db"))

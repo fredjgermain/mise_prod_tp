@@ -15,6 +15,8 @@ import tyro
 from scipy import stats
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
+from common.ports import IRepository
+from infra.factory import make_repository 
 from common.ingestor import Ingestor
 from common.tracking import setup_mlflow
 from domain.sources import TAXI_SOURCE, WEATHER_SOURCE
@@ -96,8 +98,10 @@ class DriftCliDto:
 
 def main(argv: list[str] | None = None) -> int:
     args = tyro.cli(DriftCliDto, args=argv)
-    dft, taxi_interval = Ingestor(args.db, TAXI_SOURCE).ingest_curated()
-    dfw, _ = Ingestor(args.db, WEATHER_SOURCE).ingest_curated()
+
+    repo:IRepository = make_repository(args.db) 
+    dft, taxi_interval = Ingestor(repo, TAXI_SOURCE).ingest_curated()
+    dfw, _ = Ingestor(repo, WEATHER_SOURCE).ingest_curated()
     t, d = TAXI_SOURCE.time_field, WEATHER_SOURCE.time_field
     last = pd.Timestamp(taxi_interval.upper)
 

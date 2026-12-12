@@ -21,6 +21,8 @@ import tyro
 
 from xgboost import XGBRegressor
 
+from infra.factory import describe_db, make_repository 
+from common.ports import IRepository
 from common.ingestor import Ingestor
 from common.tracking import MODEL_NAME, TRAINING_EXPERIMENT, alias_version, numeric, setup_mlflow
 from domain.sources import TAXI_SOURCE, WEATHER_SOURCE, HOLIDAY_SOURCE
@@ -95,9 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     setup_mlflow(TRAINING_EXPERIMENT)
 
     # Ingestion -------------------------------------------
-    dft, train_interval = Ingestor(args.db, TAXI_SOURCE).ingest_curated()
-    dfw, _ = Ingestor(args.db, WEATHER_SOURCE).ingest_curated()
-    dfh, _ = Ingestor(args.db, HOLIDAY_SOURCE).ingest_curated()
+    repo:IRepository = make_repository(args.db) 
+    dft, train_interval = Ingestor(repo, TAXI_SOURCE).ingest_curated()
+    dfw, _ = Ingestor(repo, WEATHER_SOURCE).ingest_curated()
+    dfh, _ = Ingestor(repo, HOLIDAY_SOURCE).ingest_curated()
 
     dffeat, features = features_engineering(train_interval, dft, dfw, dfh)
     trainset, testset, split = split_dataset(dffeat, TIME_FIELD, args.split)
@@ -112,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         })
 
         # datasets: schema + digest (a fingerprint of the data, not a copy)
-        source = Path(args.db).resolve().as_uri()
+        source = describe_db(args.db)
         mlflow.log_input(mlflow.data.from_pandas(trainset, source=source, name="train", targets=TARGET), context="training")
         mlflow.log_input(mlflow.data.from_pandas(testset, source=source, name="test", targets=TARGET), context="evaluation")
 

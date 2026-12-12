@@ -111,6 +111,17 @@ def test_weather_transformer_fills_gap_and_keeps_bool_flags():
     assert schema_validations(out, weather.WeatherCuratedSchema).empty
 
 
+def test_weather_transformer_no_deprecation_and_keeps_real_nan():
+    '''Issue 9: no pandas warning (reindex fill_value on bool columns), and only the added days are filled.'''
+    import warnings
+    raw = make_weather(D, D + 5 * DAY).drop(index=2)
+    raw.loc[0, "tmax"] = float("nan")                                       # a real missing value, not a missing day
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = weather.weather_transformer(raw, P.closed(D, D + 5 * DAY))
+    assert pd.isna(out.loc[0, "tmax"]) and out.loc[2, "tmax"] == 0
+
+
 def test_weather_features_flags_to_int():
     out = weather.weather_features(make_weather(D, D + 3 * DAY))
     assert all(out[f].dtype.kind == "i" for f in FLAGS)
