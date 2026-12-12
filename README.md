@@ -44,7 +44,10 @@ src/
 └── drift.py             drift checks, real error of a past forecast
 test/                    unit and end-to-end tests (offline, temporary databases)
 deploy/                  start script of each container (ETL, forecast, drift, training, UI, MLflow, first load)
+deploy/postgres/         PostgreSQL image for the Azure deployment (creates the "mlflow" database)
 Dockerfile               one image for every job and app
+deploy.ps1, run.ps1,     Azure: create the deployment, run its jobs,
+update.ps1, teardown.ps1        deploy new code, delete everything
 .streamlit/config.toml   UI theme and server settings
 ```
 
@@ -102,7 +105,15 @@ python -m pytest
 
 <!-- TODO (author): check the expected durations below once deploy.ps1 has run to the end once. -->
 
-One script creates everything in a single resource group, and another deletes it. Nothing needs to be installed if you use **Azure Cloud Shell**.
+Four PowerShell scripts, at the root of the repository:
+
+| Script | Does | When |
+|---|---|---|
+| `deploy.ps1` | creates every resource, in one resource group; starts no job | once |
+| `run.ps1` | starts the first load, or one job (`-Job etl`, `train`, `forecast`, `drift`); `-Wait` follows it to the end | after `deploy.ps1`, then whenever needed |
+| `update.ps1` | deploys a new version of the code, keeping the data and the models | after a code change |
+| `teardown.ps1` | deletes everything | at the end |
+ Nothing needs to be installed if you use **Azure Cloud Shell**.
 
 **What gets created:**
 - a container registry, holding the two images built from this repository (the code, and PostgreSQL);
@@ -137,8 +148,7 @@ One script creates everything in a single resource group, and another deletes it
    - builds the image in Azure (no Docker needed);
    - creates the resources;
    - generates the database password, which is only stored as an Azure secret;
-   - starts the first load;
-   - prints the **UI address**.
+   - prints the **UI address** and the next command.
 
    It takes about 15 to 20 minutes, mostly the image builds.
 
@@ -153,10 +163,15 @@ A region that the policy doesn't allow is refused right away, before anything is
 
 **If the script fails** midway, the resources created so far stay. Run `./teardown.ps1 -Yes -Wait`, fix the cause, then `./deploy.ps1` again.
 
-### 2. Wait for the first load
+### 2. Run the first load
 
-The `bootstrap` job runs ETL → training → forecast → drift, in one execution. The full ETL is the long part (about 3 years of monthly TLC files); the job allows up to 4 hours.
+```
+./run.ps1 -Wait
+```
 
+This starts the `bootstrap` job: ETL → training → forecast → drift, in one execution. The full ETL is the long part (about 3 years of monthly TLC files); the job allows up to 4 hours.
+
+- **`-Wait`** prints the status every 30 seconds until the end. Without it, the script returns right away. Either way, the job runs in Azure: closing the window doesn't stop it.
 - **Progress:** Portal → resource group → `bootstrap` → Execution history → Console logs. You'll see `[bootstrap] 1/4 ETL`, one `[FETCHING] ...` line per TLC month, then `2/4 training`, `3/4 forecast`, `4/4 drift`, `done`.
 - **Status only:**
 
@@ -172,7 +187,22 @@ Open the address printed by `deploy.ps1`. The first visit after a pause takes a 
 
 From then on, the scheduled jobs keep it up to date: ETL, forecast and drift every day, training every month.
 
-### 4. Remove everything
+### 4. Run again, or deploy new code
+
+No need to redeploy:
+
+| To | Run |
+|---|---|
+| run one job now | `./run.ps1 -Job train` (or `etl`, `forecast`, `drift`), add `-Wait` to follow it |
+| run the first load again (e.g. after the `postgres` container restarted and lost its data) | `./run.ps1` |
+| deploy a new version of the code | `./update.ps1`: builds the local code in Azure and updates the jobs, the UI and MLflow |
+| roll back to a previous version | `./update.ps1 -Tag <tag>`: the script prints the command that lists the tags |
+
+- Running a job again is safe: the ETL only adds what is missing, and training registers a new version, which becomes `@champion` only if it is better.
+- `run.ps1` refuses to start a job that is already running. `update.ps1` refuses to run while a job is running (`-Force` to override).
+- `update.ps1` never touches the `postgres` app, so the data is kept.
+
+### 5. Remove everything
 
 ```
 ./teardown.ps1

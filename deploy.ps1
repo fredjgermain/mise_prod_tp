@@ -6,7 +6,7 @@
 .DESCRIPTION
     Creates a container registry (images built in Azure, no Docker needed), a storage account (MLflow artifacts),
     a Container Apps environment with PostgreSQL (data + MLflow store, internal), the MLflow server (internal),
-    the web UI (public), 4 scheduled jobs and the bootstrap job (first load), then starts the bootstrap.
+    the web UI (public), 4 scheduled jobs and the bootstrap job (first load). It starts no job: run ./run.ps1 next.
 
     PostgreSQL runs as a container, for convenience in a test deployment: its data is NOT persisted and is lost
     if that container restarts. A lasting deployment would use Azure Database for PostgreSQL instead.
@@ -104,11 +104,23 @@ try {
     az storage container create --name mlflow --account-name $Sa --connection-string $StConn --output none
 
     # 4. CONTAINER APPS ENVIRONMENT (+ Log Analytics) -------------------------------------------------
-    Step "Container Apps environment $Cae"
+    Step "Container Apps environment $Cae (5 to 10 min)"
     # WorkloadProfiles (Consumption profile, same pay-per-use billing): the CLI's default is now "Express",
-    # which refuses TCP ingress, needed by the PostgreSQL container
+    # which refuses TCP ingress, needed by the PostgreSQL container.
+    # log-analytics: keeps the "Console logs" of the portal (the CLI default changes to azure-monitor in 2.93).
+    # --no-wait + polling: a dropped connection during this long operation doesn't stop the deployment.
     az containerapp env create --resource-group $ResourceGroup --name $Cae --location $Location `
-        --environment-mode WorkloadProfiles --output none
+        --environment-mode WorkloadProfiles --logs-destination log-analytics --no-wait --output none
+    $deadline = (Get-Date).AddMinutes(30)
+    do {
+        Start-Sleep -Seconds 20
+        $PSNativeCommandUseErrorActionPreference = $false     # a transient error while polling: just poll again
+        $state = az containerapp env show --resource-group $ResourceGroup --name $Cae `
+            --query properties.provisioningState --output tsv 2>$null
+        $PSNativeCommandUseErrorActionPreference = $true
+        Write-Host "  environment: $state"
+    } while ($state -notin "Succeeded", "Failed", "Canceled" -and (Get-Date) -lt $deadline)
+    if ($state -ne "Succeeded") { throw "The Container Apps environment is not ready (state: $state)." }
 
     # 5. POSTGRESQL, as a container (convenience for testing: NOT persisted) --------------------------
     #    Exactly 1 replica, internal TCP only. Its data is on the container disk: a restart of this app
@@ -156,19 +168,18 @@ try {
         --command "sh" --args "deploy/ui.sh" --output none
     $UiUrl = "https://" + (az containerapp show --resource-group $ResourceGroup --name ui --query properties.configuration.ingress.fqdn --output tsv)
 
-    # 9. FIRST LOAD: wait until MLflow answers, then start the bootstrap ------------------------------
+    # 9. WAIT FOR MLFLOW: the jobs need it --------------------------------------------------------------
     Step "Waiting for the MLflow server"
     $deadline = (Get-Date).AddMinutes(10)
     do {
+        $PSNativeCommandUseErrorActionPreference = $false     # a transient error while polling: just poll again
         $health = az containerapp revision list --resource-group $ResourceGroup --name mlflow `
-            --query "[?properties.active].properties.healthState | [0]" --output tsv
+            --query "[?properties.active].properties.healthState | [0]" --output tsv 2>$null
+        $PSNativeCommandUseErrorActionPreference = $true
         if ($health -eq "Healthy") { break }
         Start-Sleep -Seconds 15
     } while ((Get-Date) -lt $deadline)
-    if ($health -ne "Healthy") { Write-Warning "MLflow is not healthy yet ($health). The bootstrap retries once if it fails." }
-
-    Step "Starting the first load (bootstrap job)"
-    az containerapp job start --resource-group $ResourceGroup --name bootstrap --output none
+    if ($health -ne "Healthy") { Write-Warning "MLflow is not healthy yet ($health). Check Portal -> mlflow -> Log stream before ./run.ps1." }
 
     # SUMMARY -----------------------------------------------------------------------------------------
     Write-Host "`nDeployment done in $([int]((Get-Date) - $started).TotalMinutes) min." -ForegroundColor Green
@@ -177,15 +188,16 @@ try {
   Web UI:          $UiUrl
   Resource group:  $ResourceGroup ($Location)
 
-  The first load (ETL -> training -> forecast -> drift) is running; it can take a few hours (job timeout: 4 h).
+  Next, the first load (ETL -> training -> forecast -> drift, a few hours):
+      ./run.ps1          starts it; ./run.ps1 -Wait also follows it until the end
   Until it is done, the UI shows "Could not read the project data".
 
-  PostgreSQL runs as a container and is not persisted: if the "postgres" app restarts, the data is lost;
-  start the bootstrap job again. Don't update the "postgres" app.
+  Later:      ./run.ps1 -Job <etl|train|forecast|drift>   run one job now
+              ./update.ps1                               deploy a new version of the code
+              ./teardown.ps1                             remove everything
 
-  Follow it:  Portal -> $ResourceGroup -> bootstrap -> Execution history -> Console logs
-  Status:     az containerapp job execution list --resource-group $ResourceGroup --name bootstrap --output table
-  Remove all: ./teardown.ps1
+  PostgreSQL runs as a container and is not persisted: if the "postgres" app restarts, the data is lost;
+  then run ./run.ps1 again. update.ps1 never touches the "postgres" app.
 "@
 }
 catch {
