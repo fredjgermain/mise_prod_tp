@@ -6,7 +6,7 @@
 pandas==3.1.2
 pandera[pandas]==0.36.0
 numpy==2.5.5
-pyarrow==26.0.1              # read TLC parquet files
+pyarrow==25.0.1              # read TLC parquet files
 portion==2.6.3
 requests==2.34.2
 holidays==0.110

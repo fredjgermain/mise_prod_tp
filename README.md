@@ -100,14 +100,15 @@ python -m pytest
 
 ## Deploy on Azure
 
-<!-- TODO (author): deploy.ps1 and teardown.ps1 are not written yet. Check the parameter names and the expected duration below once they exist and have been run once. -->
+<!-- TODO (author): check the expected durations below once deploy.ps1 has run to the end once. -->
 
 One script creates everything in a single resource group, and another deletes it. Nothing needs to be installed if you use **Azure Cloud Shell**.
 
 **What gets created:**
-- a container registry, holding one image built from this repository;
-- PostgreSQL, for the data and the MLflow store, plus a storage account for the MLflow artifacts;
+- a container registry, holding the two images built from this repository (the code, and PostgreSQL);
+- a storage account for the MLflow artifacts;
 - a Container Apps environment with:
+  - PostgreSQL, for the data and the MLflow store (internal only, **not persisted**: see below);
   - the MLflow server (internal only);
   - the web UI (public URL, no login: it only reads data);
   - 4 scheduled jobs: ETL and forecast (daily), drift (daily), training (monthly);
@@ -115,11 +116,13 @@ One script creates everything in a single resource group, and another deletes it
 
 **You need** an Azure subscription where you can create resources (e.g. Azure for Students).
 
+**Data persistence: a choice of convenience for testing.** PostgreSQL runs as a container, and its data lives on that container's disk. If the container restarts (crash, Azure maintenance), the data and the MLflow runs are lost, and the first load must run again (`bootstrap` job, step 2). This is acceptable for a deployment that only lives for the time of the tests. The managed service, Azure Database for PostgreSQL, was the first choice, but Azure for Students repeatedly refused it in its allowed regions (no capacity, or the small sizes not offered). **Ideally the data would be persisted:** a lasting deployment would use Azure Database for PostgreSQL. Only the connection strings would change, not the code.
+
 ### 1. Deploy
 
 1. Open **Cloud Shell** in the [Azure portal](https://portal.azure.com) (the `>_` icon), and choose **PowerShell**. `az`, `git` and PowerShell are already installed, and you're already logged in.
 
-   To use your own machine instead: install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell), then run `az login`.
+   To use your own machine instead: install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell), then run `az login`. Run the script from PowerShell 7 (`pwsh`), not Windows PowerShell 5.1. On Windows, first run `$env:PYTHONIOENCODING = "utf-8"` in the same window: otherwise `az` can crash while showing the image build logs.
 
 2. Get the code, then run the script:
 
@@ -130,13 +133,25 @@ One script creates everything in a single resource group, and another deletes it
    ```
 
    The script:
+   - picks a region the subscription allows (see below);
    - builds the image in Azure (no Docker needed);
-   - creates the resources, in `canadacentral` by default (`./deploy.ps1 -Location eastus` for another region);
+   - creates the resources;
    - generates the database password, which is only stored as an Azure secret;
    - starts the first load;
    - prints the **UI address**.
 
-   It takes about 15 to 20 minutes, most of it creating PostgreSQL.
+   It takes about 15 to 20 minutes, mostly the image builds.
+
+**Region.** Some subscriptions, Azure for Students in particular, only allow a few regions. By default the script reads that list and takes the first of `swedencentral`, `francecentral`, `canadacentral`, `eastus2` that is allowed (or the first allowed region otherwise). Without such a policy, it uses `swedencentral`. To list the allowed regions, or to choose one:
+
+```
+az policy assignment list --disable-scope-strict-match --query "[].parameters.listOfAllowedLocations.value[]" --output tsv
+./deploy.ps1 -Location francecentral
+```
+
+A region that the policy doesn't allow is refused right away, before anything is created.
+
+**If the script fails** midway, the resources created so far stay. Run `./teardown.ps1 -Yes -Wait`, fix the cause, then `./deploy.ps1` again.
 
 ### 2. Wait for the first load
 

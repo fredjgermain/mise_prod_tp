@@ -4,21 +4,32 @@
     Deploys the taxi demand project to Azure in one resource group, then starts the first load.
 
 .DESCRIPTION
-    Creates a container registry (image built in Azure, no Docker needed), PostgreSQL (data + MLflow store),
-    a storage account (MLflow artifacts), a Container Apps environment with the MLflow server (internal),
+    Creates a container registry (images built in Azure, no Docker needed), a storage account (MLflow artifacts),
+    a Container Apps environment with PostgreSQL (data + MLflow store, internal), the MLflow server (internal),
     the web UI (public), 4 scheduled jobs and the bootstrap job (first load), then starts the bootstrap.
+
+    PostgreSQL runs as a container, for convenience in a test deployment: its data is NOT persisted and is lost
+    if that container restarts. A lasting deployment would use Azure Database for PostgreSQL instead.
 
     Run it from Azure Cloud Shell (PowerShell), or from a machine with the Azure CLI after `az login`.
     Meant for a new deployment: if the resource group already exists, run ./teardown.ps1 first.
 
+.PARAMETER Location
+    Azure region. Default: chosen automatically. If the subscription has an "allowed regions" policy
+    (e.g. Azure for Students), the first of $PreferredLocations that it allows, otherwise its first allowed region;
+    without such a policy, swedencentral. List the allowed regions:
+    az policy assignment list --disable-scope-strict-match --query "[].parameters.listOfAllowedLocations.value[]" --output tsv
+
 .EXAMPLE
     ./deploy.ps1
-    ./deploy.ps1 -Location eastus2
+    ./deploy.ps1 -Location francecentral
 #>
 param(
-    [string]$Location = "canadacentral",
+    [string]$Location = "",                               # empty: chosen automatically (see .PARAMETER Location)
     [string]$ResourceGroup = "rg-taxi-demand"
 )
+
+$PreferredLocations = @("swedencentral", "francecentral", "canadacentral", "eastus2")    # tried in this order
 
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true      # a failing az command stops the script
@@ -33,47 +44,58 @@ try {
     Step "Checking the Azure CLI and the subscription"
     $subscription = az account show --query name --output tsv
     Write-Host "Subscription: $subscription"
+
+    # region: must be allowed by the subscription's policy, if it has one (Azure for Students does)
+    $allowed = @(az policy assignment list --disable-scope-strict-match `
+        --query "[].parameters.listOfAllowedLocations.value[]" --output tsv)
+    if (-not $Location) {
+        $Location = if ($allowed) { ($PreferredLocations | Where-Object { $_ -in $allowed } | Select-Object -First 1) ?? $allowed[0] }
+                    else { $PreferredLocations[0] }
+        Write-Host "Region: $Location (automatic; ./deploy.ps1 -Location <region> to choose another)"
+    }
+    elseif ($allowed -and $Location -notin $allowed) {
+        throw "Region '$Location' is not allowed by this subscription's policy. Allowed: $($allowed -join ', ')"
+    }
+    else {
+        Write-Host "Region: $Location"
+    }
+    if ($allowed) { Write-Host "Allowed by policy: $($allowed -join ', ')" }
+
     if ((az group exists --name $ResourceGroup) -eq "true") {
         throw "Resource group '$ResourceGroup' already exists. Run ./teardown.ps1 first, or use -ResourceGroup <other name>."
     }
     az extension add --name containerapp --upgrade --only-show-errors
     foreach ($ns in "Microsoft.App", "Microsoft.OperationalInsights", "Microsoft.ContainerRegistry",
-                    "Microsoft.DBforPostgreSQL", "Microsoft.Storage") {
+                    "Microsoft.Storage") {
         az provider register --namespace $ns --wait --only-show-errors
     }
 
-    # NAMES: registry, storage and PostgreSQL names must be unique in all of Azure ------------------
+    # NAMES: registry and storage names must be unique in all of Azure ------------------
     $suffix = New-RandomString 8
     $Acr = "acrtaxi$suffix"
-    $Pg  = "pg-taxi-$suffix"
     $Sa  = "sttaxi$suffix"
     $Cae = "cae-taxi"
     $Tag = "v$(Get-Date -Format yyyyMMddHHmm)"
     $Img = "$Acr.azurecr.io/taxi:$Tag"
     $PgUser = "taxiadmin"
     $PgPassword = "Tx" + (New-RandomString 22) + "9Z"   # letters and digits only (safe in a URL), stored only as Azure secrets
+    $PgImg = "$Acr.azurecr.io/postgres-taxi:$Tag"
+    # "postgres" is the container app below: other apps of the environment reach it by its name
+    $DbUrl    = "postgresql://${PgUser}:${PgPassword}@postgres:5432/taxi?sslmode=disable"
+    $MlflowDb = "postgresql://${PgUser}:${PgPassword}@postgres:5432/mlflow?sslmode=disable"
 
-    # 1. RESOURCE GROUP, REGISTRY, IMAGE --------------------------------------------------------------
+    # 1. RESOURCE GROUP -------------------------------------------------------------------------------
     Step "Resource group $ResourceGroup in $Location"
     az group create --name $ResourceGroup --location $Location --tags project=taxi-demand --output none
 
-    Step "Container registry $Acr and image build (in Azure)"
-    az acr create --resource-group $ResourceGroup --name $Acr --sku Basic --admin-enabled true --output none
+    # 2. REGISTRY AND IMAGES --------------------------------------------------------------------------
+    Step "Container registry $Acr and image builds (in Azure)"
+    az acr create --resource-group $ResourceGroup --name $Acr --location $Location --sku Basic --admin-enabled true --output none
     az acr build --registry $Acr --image "taxi:$Tag" .
+    az acr build --registry $Acr --image "postgres-taxi:$Tag" deploy/postgres
     $AcrUser = az acr credential show --name $Acr --query username --output tsv
     $AcrPass = az acr credential show --name $Acr --query "passwords[0].value" --output tsv
     $Registry = @("--registry-server", "$Acr.azurecr.io", "--registry-username", $AcrUser, "--registry-password", $AcrPass)
-
-    # 2. POSTGRESQL -----------------------------------------------------------------------------------
-    Step "PostgreSQL $Pg (the longest step)"
-    az postgres flexible-server create --resource-group $ResourceGroup --name $Pg --location $Location `
-        --tier Burstable --sku-name Standard_B1ms --storage-size 32 --version 16 `
-        --admin-user $PgUser --admin-password $PgPassword --public-access 0.0.0.0 --yes --output none
-    az postgres flexible-server db create --resource-group $ResourceGroup --server-name $Pg --database-name taxi --output none
-    az postgres flexible-server db create --resource-group $ResourceGroup --server-name $Pg --database-name mlflow --output none
-    $PgHost   = "$Pg.postgres.database.azure.com"
-    $DbUrl    = "postgresql://${PgUser}:${PgPassword}@${PgHost}:5432/taxi?sslmode=require"
-    $MlflowDb = "postgresql://${PgUser}:${PgPassword}@${PgHost}:5432/mlflow?sslmode=require"
 
     # 3. STORAGE FOR MLFLOW ARTIFACTS -----------------------------------------------------------------
     Step "Storage account $Sa"
@@ -83,9 +105,23 @@ try {
 
     # 4. CONTAINER APPS ENVIRONMENT (+ Log Analytics) -------------------------------------------------
     Step "Container Apps environment $Cae"
-    az containerapp env create --resource-group $ResourceGroup --name $Cae --location $Location --output none
+    # WorkloadProfiles (Consumption profile, same pay-per-use billing): the CLI's default is now "Express",
+    # which refuses TCP ingress, needed by the PostgreSQL container
+    az containerapp env create --resource-group $ResourceGroup --name $Cae --location $Location `
+        --environment-mode WorkloadProfiles --output none
 
-    # 5. MLFLOW SERVER (internal only: it has no login) -----------------------------------------------
+    # 5. POSTGRESQL, as a container (convenience for testing: NOT persisted) --------------------------
+    #    Exactly 1 replica, internal TCP only. Its data is on the container disk: a restart of this app
+    #    (crash, Azure maintenance, update) empties both databases, then run the bootstrap job again.
+    Step "PostgreSQL (container, internal)"
+    az containerapp create --resource-group $ResourceGroup --name postgres --environment $Cae --image $PgImg @Registry `
+        --ingress internal --transport tcp --target-port 5432 --exposed-port 5432 `
+        --min-replicas 1 --max-replicas 1 --cpu 0.5 --memory 1Gi `
+        --secrets "pgpass=$PgPassword" `
+        --env-vars "POSTGRES_USER=$PgUser" "POSTGRES_PASSWORD=secretref:pgpass" "POSTGRES_DB=taxi" `
+        --output none
+
+    # 6. MLFLOW SERVER (internal only: it has no login) -----------------------------------------------
     Step "MLflow server"
     az containerapp create --resource-group $ResourceGroup --name mlflow --environment $Cae --image $Img @Registry `
         --ingress internal --target-port 5000 --min-replicas 1 --max-replicas 1 --cpu 0.5 --memory 1Gi `
@@ -95,7 +131,7 @@ try {
                    "MLFLOW_SERVER_ALLOWED_HOSTS=mlflow,*.azurecontainerapps.io" `
         --command "sh" --args "deploy/mlflow.sh" --output none
 
-    # 6. JOBS (cron in UTC: 11:00 UTC = 06:00 New York in winter) -------------------------------------
+    # 7. JOBS (cron in UTC: 11:00 UTC = 06:00 New York in winter) -------------------------------------
     Step "Jobs: etl, forecast, drift, train, bootstrap"
     $Job = @(
         "--resource-group", $ResourceGroup, "--environment", $Cae, "--image", $Img) + $Registry + @(
@@ -111,7 +147,7 @@ try {
     az containerapp job create --name train     @Job --replica-timeout 3600  --trigger-type Schedule --cron-expression "0 13 20 * *" --command "sh" --args "deploy/train.sh"
     az containerapp job create --name bootstrap @Job --replica-timeout 14400 --trigger-type Manual --command "sh" --args "deploy/bootstrap.sh"
 
-    # 7. WEB UI (public, no login: it only reads data) ------------------------------------------------
+    # 8. WEB UI (public, no login: it only reads data) ------------------------------------------------
     Step "Web UI"
     az containerapp create --resource-group $ResourceGroup --name ui --environment $Cae --image $Img @Registry `
         --ingress external --target-port 8501 --min-replicas 0 --max-replicas 1 --cpu 0.5 --memory 1Gi `
@@ -120,7 +156,7 @@ try {
         --command "sh" --args "deploy/ui.sh" --output none
     $UiUrl = "https://" + (az containerapp show --resource-group $ResourceGroup --name ui --query properties.configuration.ingress.fqdn --output tsv)
 
-    # 8. FIRST LOAD: wait until MLflow answers, then start the bootstrap ------------------------------
+    # 9. FIRST LOAD: wait until MLflow answers, then start the bootstrap ------------------------------
     Step "Waiting for the MLflow server"
     $deadline = (Get-Date).AddMinutes(10)
     do {
@@ -143,6 +179,9 @@ try {
 
   The first load (ETL -> training -> forecast -> drift) is running; it can take a few hours (job timeout: 4 h).
   Until it is done, the UI shows "Could not read the project data".
+
+  PostgreSQL runs as a container and is not persisted: if the "postgres" app restarts, the data is lost;
+  start the bootstrap job again. Don't update the "postgres" app.
 
   Follow it:  Portal -> $ResourceGroup -> bootstrap -> Execution history -> Console logs
   Status:     az containerapp job execution list --resource-group $ResourceGroup --name bootstrap --output table
