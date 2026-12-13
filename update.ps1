@@ -10,14 +10,16 @@
     Refuses to run while a job is running, unless -Force.
 
 .EXAMPLE
-    ./update.ps1                       # build the local code and deploy it
-    ./update.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#main    # build what is on GitHub
+    ./update.ps1                       # build what is on GitHub (this clone's repository, branch main) and deploy it
+    ./update.ps1 -Local                # build the local files instead (no push needed)
+    ./update.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#v1.0    # a branch or a tag
     ./update.ps1 -Tag v202612121530    # roll back to an image already built (no build)
 #>
 param(
     [string]$ResourceGroup = "rg-taxi-demand",
     [string]$Tag = "",                                 # empty: build a new image; otherwise use this existing tag
-    [string]$Repo = "",                                # empty: build from this folder; else a Git URL "url#branch-or-tag"
+    [string]$Repo = "",                                # empty: this clone's GitHub repository, branch main
+    [switch]$Local,                                    # build from this folder instead
     [switch]$Force
 )
 
@@ -25,6 +27,22 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true      # a failing az command stops the script
 $env:PYTHONIOENCODING = "utf-8"                       # Windows: az crashes on some characters of the build logs
 Push-Location $PSScriptRoot                           # the image is built from the repository root
+function Resolve-Repo([string]$repo, [bool]$local) {
+    # Source of the images: "" = this folder; otherwise a Git URL "https://...git#branch-or-tag".
+    # Default: the GitHub repository of this clone (git remote "origin"), branch main.
+    if ($local) { return "" }
+    if (-not $repo) {
+        $PSNativeCommandUseErrorActionPreference = $false
+        $url = git -C $PSScriptRoot remote get-url origin 2>$null
+        $PSNativeCommandUseErrorActionPreference = $true
+        if ($url -match "^https://") { $repo = ($url -replace "\.git$", "") + ".git#main" }
+        elseif ($url -match "^git@github\.com:(?<path>.+?)(\.git)?$") { $repo = "https://github.com/$($Matches.path).git#main" }
+        else { Write-Warning "No https remote 'origin' for this folder: building from the local files."; return "" }
+    }
+    if ($repo -notmatch "^https://") { throw "-Repo must be an https Git URL, e.g. https://github.com/owner/repo.git#main" }
+    if ($repo -notmatch "#") { $repo += "#main" }
+    return $repo
+}
 $Jobs = "bootstrap", "etl", "forecast", "drift", "train"
 $Apps = "mlflow", "ui"                                # never "postgres"
 
@@ -51,9 +69,9 @@ try {
     }
     else {
         $Tag = "v$(Get-Date -Format yyyyMMddHHmm)"
-        if ($Repo -and $Repo -notmatch "^https://") { throw "-Repo must be an https Git URL, e.g. https://github.com/owner/repo.git#main" }
-        $Context = if (-not $Repo) { "." } elseif ($Repo -match "#") { $Repo } else { "$Repo#main" }
-        Write-Host "`n=== Building taxi:$Tag from $(if ($Repo) { $Context } else { 'the local code' }) (in Azure)" -ForegroundColor Cyan
+        $Repo = Resolve-Repo $Repo $Local
+        $Context = if ($Repo) { $Repo } else { "." }
+        Write-Host "`n=== Building taxi:$Tag from $(if ($Repo) { "$Repo (not-pushed changes excluded)" } else { 'this folder' }) (in Azure)" -ForegroundColor Cyan
         az acr build --registry $Acr --image "taxi:$Tag" $Context
     }
     $Img = "$Acr.azurecr.io/taxi:$Tag"

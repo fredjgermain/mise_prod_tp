@@ -158,7 +158,9 @@ Four PowerShell scripts, at the root of the repository:
 
    It takes about 15 to 20 minutes, mostly the image builds.
 
-**Build from GitHub instead of the local folder:** `./deploy.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#main` (a branch or a tag after `#`). Same option for `update.ps1`. What gets deployed is then exactly that version of the repository, whatever is on the machine running the script.
+**Source of the code: GitHub, by default.** `deploy.ps1` and `update.ps1` build the images from the GitHub repository of the clone (its `origin` remote), branch `main`: what gets deployed is what is on GitHub, whatever is on the machine running the script. Changes that aren't pushed are **not** included. Options, for both scripts:
+- `-Repo https://github.com/<owner>/<repo>.git#v1.0`: another branch, a tag, or another repository (public);
+- `-Local`: the files of the local folder instead (no push needed).
 
 **Region.** Some subscriptions, Azure for Students in particular, only allow a few regions. By default the script reads that list and takes the first of `swedencentral`, `francecentral`, `canadacentral`, `eastus2` that is allowed (or the first allowed region otherwise). Without such a policy, it uses `swedencentral`. To list the allowed regions, or to choose one:
 
@@ -203,7 +205,7 @@ No need to redeploy:
 |---|---|
 | run one job now | `./run.ps1 -Job train` (or `etl`, `forecast`, `drift`), add `-Wait` to follow it |
 | run the first load again (e.g. after the `postgres` container restarted and lost its data) | `./run.ps1` |
-| deploy a new version of the code | `./update.ps1`: builds the local code in Azure and updates the jobs, the UI and MLflow |
+| deploy a new version of the code | push it to `main`, then `./update.ps1`: builds it in Azure and updates the jobs, the UI and MLflow (`-Local` for unpushed local files). With CI/CD set up, the push alone is enough |
 | roll back to a previous version | `./update.ps1 -Tag <tag>`: the script prints the command that lists the tags |
 
 - Running a job again is safe: the ETL only adds what is missing, and training registers a new version, which becomes `@champion` only if it is better.
@@ -225,7 +227,7 @@ The workflow [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) has tw
 | Job | When | Does |
 |---|---|---|
 | `test` | every push and pull request | installs `requirements-dev.txt` on Ubuntu, Python 3.12, and runs the test suite (offline, about 5 minutes) |
-| `deploy` | a push to `main`, once `test` passes | signs in to Azure and runs `./update.ps1`: new image, jobs and apps updated, data and models kept |
+| `deploy` | a push to `main`, once `test` passes | signs in to Azure and runs `./update.ps1 -Local` on the tested commit: new image, jobs and apps updated, data and models kept |
 
 **Continuous deployment needs a one-time setup** by the owner of the Azure subscription, after `az login`:
 
@@ -235,7 +237,7 @@ The workflow [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) has tw
 
 It creates a managed identity in its own resource group (`rg-taxi-cicd`, free, kept by `teardown.ps1`) and lets this repository's `main` branch sign in as it. The sign-in uses OIDC: no password or secret is stored in GitHub, only three identifiers set as repository variables. The identity gets the Contributor role on the deployment's resource group only (`deploy.ps1` grants it again after a teardown and redeployment). `deploy` is skipped while the variables don't exist, and it ends with a notice, not an error, when there is no deployment.
 
-**Without the setup, or on another subscription** (e.g. the teacher's): the tests still run on every push, and deploying a new version is one manual command, `./update.ps1` (or `./update.ps1 -Repo <url>#main` to build exactly what is on GitHub). In an ideal setting, every subscription that hosts the deployment would be connected to the repository and nothing would be manual; here the connection belongs to the subscription that runs `setup-cicd.ps1`.
+**Without the setup, or on another subscription** (e.g. the teacher's): the tests still run on every push, and deploying a new version is one manual command after the push, `./update.ps1` (it builds what is on GitHub, branch `main`). In an ideal setting, every subscription that hosts the deployment would be connected to the repository and nothing would be manual; here the connection belongs to the subscription that runs `setup-cicd.ps1`.
 
 **Limits:**
 - `deploy` refuses to run while an Azure job is running (the workflow run fails; run it again from the Actions tab).

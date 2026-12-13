@@ -21,18 +21,24 @@
     az policy assignment list --disable-scope-strict-match --query "[].parameters.listOfAllowedLocations.value[]" --output tsv
 
 .PARAMETER Repo
-    Build the images from a public Git repository instead of this folder, e.g.
-    https://github.com/owner/repo.git#main (a branch or a tag after #; default branch "main").
+    Source of the images: a public Git repository, "https://github.com/owner/repo.git#branch-or-tag".
+    Default: the GitHub repository of this clone (git remote "origin"), branch main. So the deployment is
+    what is on GitHub: local changes that are not pushed are NOT included (use -Local for them).
+
+.PARAMETER Local
+    Build the images from the files of this folder instead (no push needed).
 
 .EXAMPLE
-    ./deploy.ps1
+    ./deploy.ps1                                  # what is on GitHub, branch main
+    ./deploy.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#v1.0    # a tag
+    ./deploy.ps1 -Local                           # the local files
     ./deploy.ps1 -Location francecentral
-    ./deploy.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#main
 #>
 param(
     [string]$Location = "",                               # empty: chosen automatically (see .PARAMETER Location)
     [string]$ResourceGroup = "rg-taxi-demand",
-    [string]$Repo = ""                                    # empty: build from this folder
+    [string]$Repo = "",                                   # empty: this clone's GitHub repository, branch main
+    [switch]$Local                                        # build from this folder instead
 )
 
 $PreferredLocations = @("swedencentral", "francecentral", "canadacentral", "eastus2")    # tried in this order
@@ -44,12 +50,21 @@ Push-Location $PSScriptRoot                           # the image is built from 
 $started = Get-Date
 
 function Step([string]$text) { Write-Host "`n=== $text ($([int]((Get-Date) - $started).TotalMinutes) min)" -ForegroundColor Cyan }
-function Get-BuildContexts([string]$repo) {
-    # (main image, postgres image) build contexts: this folder, or a Git repository URL "url#ref" (ref:subfolder)
-    if (-not $repo) { return ".", "deploy/postgres" }
+function Resolve-Repo([string]$repo, [bool]$local) {
+    # Source of the images: "" = this folder; otherwise a Git URL "https://...git#branch-or-tag".
+    # Default: the GitHub repository of this clone (git remote "origin"), branch main.
+    if ($local) { return "" }
+    if (-not $repo) {
+        $PSNativeCommandUseErrorActionPreference = $false
+        $url = git -C $PSScriptRoot remote get-url origin 2>$null
+        $PSNativeCommandUseErrorActionPreference = $true
+        if ($url -match "^https://") { $repo = ($url -replace "\.git$", "") + ".git#main" }
+        elseif ($url -match "^git@github\.com:(?<path>.+?)(\.git)?$") { $repo = "https://github.com/$($Matches.path).git#main" }
+        else { Write-Warning "No https remote 'origin' for this folder: building from the local files."; return "" }
+    }
     if ($repo -notmatch "^https://") { throw "-Repo must be an https Git URL, e.g. https://github.com/owner/repo.git#main" }
     if ($repo -notmatch "#") { $repo += "#main" }
-    return $repo, "${repo}:deploy/postgres"
+    return $repo
 }
 function New-RandomString([int]$length) { -join ((97..122) + (48..57) | Get-Random -Count $length | ForEach-Object { [char]$_ }) }
 
@@ -105,8 +120,9 @@ try {
     # 2. REGISTRY AND IMAGES --------------------------------------------------------------------------
     Step "Container registry $Acr and image builds (in Azure)"
     az acr create --resource-group $ResourceGroup --name $Acr --location $Location --sku Basic --admin-enabled true --output none
-    $Context, $PgContext = Get-BuildContexts $Repo
-    Write-Host "Source: $Context"
+    $Repo = Resolve-Repo $Repo $Local
+    $Context, $PgContext = if ($Repo) { $Repo, "${Repo}:deploy/postgres" } else { ".", "deploy/postgres" }
+    Write-Host "Source: $(if ($Repo) { "$Repo (local changes not pushed are not included; -Local to build this folder)" } else { 'this folder' })"
     az acr build --registry $Acr --image "taxi:$Tag" $Context
     az acr build --registry $Acr --image "postgres-taxi:$Tag" $PgContext
     $AcrUser = az acr credential show --name $Acr --query username --output tsv

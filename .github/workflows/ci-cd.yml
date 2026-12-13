@@ -63,4 +63,4 @@ jobs:
               Write-Host "::notice::No Azure deployment (rg-taxi-demand): nothing to update. Create it with ./deploy.ps1."
               exit 0
           }
-          ./update.ps1
+          ./update.ps1 -Local                # the checked-out commit, exactly the one that passed the tests
