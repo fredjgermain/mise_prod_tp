@@ -1,10 +1,15 @@
 # CI/CD
 #   test:   on every push and pull request, install the dependencies and run the test suite.
-#   deploy: on a push to main, once the tests pass, deploy the new code to Azure with ./update.ps1
-#           (new image, jobs and apps updated; the data and the models are kept).
-#           Runs only if the repository variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID
-#           exist (set once by ./setup-cicd.ps1), and only if the Azure deployment exists (./deploy.ps1).
-#           No password or secret: GitHub signs in to Azure with OIDC (federated credential).
+#   build:  on a push to main, once the tests pass, build the two images and publish them to GitHub's
+#           container registry: ghcr.io/<owner>/taxi-demand and ghcr.io/<owner>/taxi-demand-postgres,
+#           tagged with the commit id and "main". deploy.ps1 and update.ps1 use these images (no build in Azure).
+#           The first time, make both packages public (GitHub -> Packages -> package settings): Azure pulls
+#           them without credentials. README, section CI/CD.
+#   deploy: then deploy that exact commit's image to Azure with ./update.ps1 (jobs and apps updated; the data
+#           and the models are kept). Runs only if the repository variables AZURE_CLIENT_ID, AZURE_TENANT_ID and
+#           AZURE_SUBSCRIPTION_ID exist (set once by ./setup-cicd.ps1), and only if the Azure deployment exists.
+#           No password or secret: GitHub signs in to Azure with OIDC (federated credential), and publishes
+#           the images with the workflow's own token.
 name: CI/CD
 
 on:
@@ -35,9 +40,53 @@ jobs:
       - name: Run the tests
         run: python -m pytest -q
 
-  deploy:
+  build:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write                    # publish to ghcr.io with the workflow's token
+    steps:
+      - uses: actions/checkout@v5
+      - name: Image names
+        id: names
+        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"   # registry names are lowercase
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish taxi-demand
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          provenance: false              # a plain image (no attestation manifest)
+          tags: |
+            ${{ steps.names.outputs.prefix }}/taxi-demand:${{ github.sha }}
+            ${{ steps.names.outputs.prefix }}/taxi-demand:main
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=taxi-demand
+          cache-to: type=gha,mode=max,scope=taxi-demand
+      - name: Build and publish taxi-demand-postgres
+        uses: docker/build-push-action@v7
+        with:
+          context: deploy/postgres
+          push: true
+          provenance: false
+          tags: |
+            ${{ steps.names.outputs.prefix }}/taxi-demand-postgres:${{ github.sha }}
+            ${{ steps.names.outputs.prefix }}/taxi-demand-postgres:main
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=taxi-demand-postgres
+          cache-to: type=gha,mode=max,scope=taxi-demand-postgres
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -48,13 +97,13 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v5
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           allow-no-subscriptions: true   # after teardown, the identity has no role left: skip instead of failing
-      - name: Deploy the new code (./update.ps1)
+      - name: Deploy this commit's image (./update.ps1)
         shell: pwsh
         run: |
           az extension add --name containerapp --upgrade --only-show-errors
@@ -63,4 +112,4 @@ jobs:
               Write-Host "::notice::No Azure deployment (rg-taxi-demand): nothing to update. Create it with ./deploy.ps1."
               exit 0
           }
-          ./update.ps1 -Local                # the checked-out commit, exactly the one that passed the tests
+          ./update.ps1 -Tag ${{ github.sha }}    # the image built from this commit, which passed the tests

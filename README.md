@@ -109,22 +109,21 @@ python -m pytest
 
 ## Deploy on Azure
 
-<!-- TODO (author): check the expected durations below once deploy.ps1 has run to the end once. -->
-
-Four PowerShell scripts, at the root of the repository:
+PowerShell scripts, at the root of the repository:
 
 | Script | Does | When |
 |---|---|---|
 | `deploy.ps1` | creates every resource, in one resource group; starts no job | once |
 | `run.ps1` | starts the first load, or one job (`-Job etl`, `train`, `forecast`, `drift`); `-Wait` follows it to the end | after `deploy.ps1`, then whenever needed |
-| `update.ps1` | deploys a new version of the code, keeping the data and the models | after a code change |
+| `update.ps1` | deploys the last tested version of the code (or a given one), keeping the data and the models | after a push to `main` |
 | `pause.ps1` / `resume.ps1` | stop the apps and suspend the jobs / restart them and run the first load again | between test sessions |
 | `teardown.ps1` | deletes everything | at the end |
 | `setup-cicd.ps1` | lets GitHub Actions deploy each push to `main` (see [CI/CD](#cicd)) | once, optional |
  Nothing needs to be installed if you use **Azure Cloud Shell**.
 
+**Images: built by GitHub Actions, not in Azure.** On each push to `main` that passes the tests, the workflow builds the two images (the code, and PostgreSQL) and publishes them to GitHub's container registry: `ghcr.io/fredjgermain/taxi-demand` and `ghcr.io/fredjgermain/taxi-demand-postgres`, tagged with the commit id and `main` (see [CI/CD](#cicd)). The scripts only point Azure to them: nothing is built in Azure, no Docker is needed, and the deployed code is always a version that passed the tests. The images are public, so Azure pulls them without credentials.
+
 **What gets created:**
-- a container registry, holding the two images built from this repository (the code, and PostgreSQL);
 - a storage account for the MLflow artifacts;
 - a Container Apps environment with:
   - PostgreSQL, for the data and the MLflow store (internal only, **not persisted**: see below);
@@ -133,7 +132,7 @@ Four PowerShell scripts, at the root of the repository:
   - 4 scheduled jobs: ETL and forecast (daily), drift (daily), training (monthly);
   - a `bootstrap` job for the first load.
 
-**You need** an Azure subscription where you can create resources (e.g. Azure for Students).
+**You need** an Azure subscription where you can create resources (e.g. Azure for Students). The images must exist on ghcr.io and be public: they are as long as this repository's workflow has run on `main` and its two packages were made public once (see [CI/CD](#cicd)).
 
 **Data persistence: a choice of convenience for testing.** PostgreSQL runs as a container, and its data lives on that container's disk. If the container restarts (crash, Azure maintenance), the data and the MLflow runs are lost, and the first load must run again (`bootstrap` job, step 2). This is acceptable for a deployment that only lives for the time of the tests. The managed service, Azure Database for PostgreSQL, was the first choice, but Azure for Students repeatedly refused it in its allowed regions (no capacity, or the small sizes not offered). **Ideally the data would be persisted:** a lasting deployment would use Azure Database for PostgreSQL. Only the connection strings would change, not the code.
 
@@ -152,19 +151,15 @@ Four PowerShell scripts, at the root of the repository:
    ```
 
    The script:
+   - checks that the images exist and are public (before creating anything);
    - picks a region the subscription allows (see below);
-   - builds the image in Azure (no Docker needed);
    - creates the resources;
    - generates the database password, which is only stored as an Azure secret;
    - prints the **UI address** and the next command.
 
-   It takes about 15 to 20 minutes, mostly the image builds.
+   It takes about 20 minutes, most of it Azure creating the Container Apps environment (13 to 15 min, measured 2026-12-13 in Sweden Central).
 
-**Source of the code: GitHub, by default.** `deploy.ps1` and `update.ps1` build the images from the GitHub repository of the clone (its `origin` remote), branch `main`: what gets deployed is what is on GitHub, whatever is on the machine running the script. Changes that aren't pushed are **not** included. Options, for both scripts:
-- `-Repo https://github.com/<owner>/<repo>.git#v1.0`: another branch, a tag, or another repository (public);
-- `-Local`: the files of the local folder instead (no push needed).
-
-The clone only provides the scripts. Without a clone (only the `.ps1` files downloaded), the scripts build from `https://github.com/fredjgermain/mise_prod_tp.git#main`.
+**Which version gets deployed.** By default `deploy.ps1` and `update.ps1` take the tag `main`: the last commit of `main` that passed the tests. Changes that aren't pushed, or whose workflow run hasn't finished, are **not** included. `-Tag <commit id>` takes the version built from a given commit instead. The images are looked up under `ghcr.io/<owner>`, the owner of the clone's GitHub repository (its `origin` remote); without a clone (only the `.ps1` files downloaded), under `ghcr.io/fredjgermain`. `deploy.ps1 -Images ghcr.io/<owner>` chooses another owner, e.g. for a fork.
 
 **Region.** Some subscriptions, Azure for Students in particular, only allow a few regions. By default the script reads that list and takes the first of `swedencentral`, `francecentral`, `canadacentral`, `eastus2` that is allowed (or the first allowed region otherwise). Without such a policy, it uses `swedencentral`. To list the allowed regions, or to choose one:
 
@@ -183,7 +178,7 @@ A region that the policy doesn't allow is refused right away, before anything is
 ./run.ps1 -Wait
 ```
 
-This starts the `bootstrap` job: ETL → training → forecast → drift, in one execution. The full ETL is the long part (about 3 years of monthly TLC files); the job allows up to 4 hours.
+This starts the `bootstrap` job: ETL → training → forecast → drift, in one execution. It took about 2 minutes on an empty database (measured 2026-12-13; the full ETL, every TLC month since 2024, is the longest part). The job allows up to 4 hours, should the sources be slow.
 
 - **`-Wait`** prints the status every 30 seconds until the end. Without it, the script returns right away. Either way, the job runs in Azure: closing the window doesn't stop it.
 - **Progress:** Portal → resource group → `bootstrap` → Execution history → Console logs. You'll see `[bootstrap] 1/4 ETL`, one `[FETCHING] ...` line per TLC month, then `2/4 training`, `3/4 forecast`, `4/4 drift`, `done`.
@@ -209,8 +204,8 @@ No need to redeploy:
 |---|---|
 | run one job now | `./run.ps1 -Job train` (or `etl`, `forecast`, `drift`), add `-Wait` to follow it |
 | run the first load again (e.g. after the `postgres` container restarted and lost its data) | `./run.ps1` |
-| deploy a new version of the code | push it to `main`, then `./update.ps1`: builds it in Azure and updates the jobs, the UI and MLflow (`-Local` for unpushed local files). With CI/CD set up, the push alone is enough |
-| roll back to a previous version | `./update.ps1 -Tag <tag>`: the script prints the command that lists the tags |
+| deploy a new version of the code | push it to `main`, wait for the workflow's `build` job, then `./update.ps1`: updates the jobs, the UI and MLflow to the new image, in 1 to 2 minutes. With CI/CD set up, the push alone is enough |
+| roll back to a previous version | `./update.ps1 -Tag <commit id>`: each commit of `main` that passed the tests has its image (a short id works in a clone) |
 
 - Running a job again is safe: the ETL only adds what is missing, and training registers a new version, which becomes `@champion` only if it is better.
 - `run.ps1` refuses to start a job that is already running. `update.ps1` refuses to run while a job is running (`-Force` to override).
@@ -223,7 +218,7 @@ No need to redeploy:
 ./resume.ps1 -Wait
 ```
 
-`pause.ps1` stops the apps (`ui`, `mlflow`, `postgres`) and suspends the scheduled jobs: while paused, only the registry and the storage cost anything (cents per day, against about $1 to $1.50 per day running). **The data is lost**, as on any restart of the `postgres` container (not persisted): `resume.ps1` restarts everything, then runs the first load again (`-NoLoad` to skip it). It asks for confirmation (`-Yes` to skip) and refuses while a job is running. Compared with `teardown.ps1` + `deploy.ps1`, it keeps the resources, the UI address and the CI/CD connection, and restarts in a few minutes instead of about 20.
+`pause.ps1` stops the apps (`ui`, `mlflow`, `postgres`) and suspends the scheduled jobs: while paused, only the storage costs anything (cents per day, against about $1 to $1.50 per day running). **The data is lost**, as on any restart of the `postgres` container (not persisted): `resume.ps1` restarts everything, then runs the first load again (`-NoLoad` to skip it). It asks for confirmation (`-Yes` to skip) and refuses while a job is running. Compared with `teardown.ps1` + `deploy.ps1`, it keeps the resources, the UI address and the CI/CD connection, and restarts in a few minutes instead of about 25.
 
 ### 6. Remove everything
 
@@ -231,16 +226,19 @@ No need to redeploy:
 ./teardown.ps1
 ```
 
-This deletes the resource group with everything in it: data, models, images. It **can't be undone**, and it stops all costs.
+This deletes the resource group with everything in it: data and models. The images stay on GitHub. It **can't be undone**, and it stops all costs.
 
 ## CI/CD
 
-The workflow [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) has two jobs:
+The workflow [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) has three jobs:
 
 | Job | When | Does |
 |---|---|---|
-| `test` | every push and pull request | installs `requirements-dev.txt` on Ubuntu, Python 3.12, and runs the test suite (offline, about 5 minutes) |
-| `deploy` | a push to `main`, once `test` passes | signs in to Azure and runs `./update.ps1 -Local` on the tested commit: new image, jobs and apps updated, data and models kept |
+| `test` | every push and pull request | installs `requirements-dev.txt` on Ubuntu, Python 3.12, and runs the test suite (about 3 minutes, of which 2 for the tests) |
+| `build` | a push to `main`, once `test` passes | builds the two images and publishes them to ghcr.io, tagged with the commit id and `main` (a few minutes; faster when `requirements.txt` hasn't changed, thanks to the build cache) |
+| `deploy` | after `build` | signs in to Azure and runs `./update.ps1 -Tag <commit id>`: the image of this commit, jobs and apps updated, data and models kept (1 to 2 minutes) |
+
+**Once, after the first `build`: make the two images public.** GitHub publishes new images as private, and Azure pulls them without credentials. On GitHub: your profile → **Packages** → `taxi-demand` → **Package settings** → **Danger Zone** → **Change visibility** → **Public**; same for `taxi-demand-postgres`. This **can't be undone**, which is fine here: the images only contain this public repository's code (no secret; the passwords are Azure secrets, set at deployment). Until then, `deploy.ps1` and `update.ps1` stop with a message saying so, before changing anything. The images are published with the workflow's own token: no secret to set.
 
 **Continuous deployment needs a one-time setup** by the owner of the Azure subscription, after `az login`:
 
@@ -250,7 +248,7 @@ The workflow [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) has tw
 
 It creates a managed identity in its own resource group (`rg-taxi-cicd`, free, kept by `teardown.ps1`) and lets this repository's `main` branch sign in as it. The sign-in uses OIDC: no password or secret is stored in GitHub, only three identifiers set as repository variables. The identity gets the Contributor role on the deployment's resource group only (`deploy.ps1` grants it again after a teardown and redeployment). `deploy` is skipped while the variables don't exist, and it ends with a notice, not an error, when there is no deployment.
 
-**Without the setup, or on another subscription** (e.g. the teacher's): the tests still run on every push, and deploying a new version is one manual command after the push, `./update.ps1` (it builds what is on GitHub, branch `main`). In an ideal setting, every subscription that hosts the deployment would be connected to the repository and nothing would be manual; here the connection belongs to the subscription that runs `setup-cicd.ps1`.
+**Without the setup, or on another subscription** (e.g. the teacher's): the tests still run on every push, and deploying a new version is one manual command after the push and its `build` job, `./update.ps1` (1 to 2 minutes). In an ideal setting, every subscription that hosts the deployment would be connected to the repository and nothing would be manual; here the connection belongs to the subscription that runs `setup-cicd.ps1`.
 
 **Limits:**
 - `deploy` refuses to run while an Azure job is running (the workflow run fails; run it again from the Actions tab).

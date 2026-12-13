@@ -67,13 +67,25 @@ try {
     $id = az identity create --resource-group $CicdGroup --name $Identity --location $Location --output json | ConvertFrom-Json
     Write-Host "Identity ${Identity}: client id $($id.clientId)"
 
-    $subject = "repo:${Repo}:ref:refs/heads/$Branch"
-    $existing = az identity federated-credential list --resource-group $CicdGroup --identity-name $Identity --query "[?subject=='$subject'].name" --output tsv
-    if (-not $existing) {
-        az identity federated-credential create --resource-group $CicdGroup --identity-name $Identity --name "github-$($Branch -replace '[^A-Za-z0-9-]', '-')" `
-            --issuer "https://token.actions.githubusercontent.com" --subject $subject --audiences "api://AzureADTokenExchange" --output none
+    # The subject GitHub puts in its token: "repo:owner/name:ref:..." (classic form) or, for repositories using
+    # immutable subjects (the default for recent ones), "repo:owner@<owner id>/name@<repo id>:ref:...".
+    # One credential for each form, so it works whichever the repository uses (ids from GitHub's public API).
+    $branchName = $Branch -replace '[^A-Za-z0-9-]', '-'
+    $subjects = [ordered]@{ "github-$branchName" = "repo:${Repo}:ref:refs/heads/$Branch" }
+    try {
+        $info = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo" -Headers @{ "User-Agent" = "setup-cicd" }
+        $owner, $name = $Repo -split "/"
+        $subjects["github-$branchName-ids"] = "repo:${owner}@$($info.owner.id)/${name}@$($info.id):ref:refs/heads/$Branch"
+    } catch { Write-Warning "Can't read the repository ids from GitHub ($($_.Exception.Message)): classic subject only." }
+    $existing = @(az identity federated-credential list --resource-group $CicdGroup --identity-name $Identity --query "[].subject" --output tsv)
+    foreach ($credName in $subjects.Keys) {
+        $subject = $subjects[$credName]
+        if ($subject -notin $existing) {
+            az identity federated-credential create --resource-group $CicdGroup --identity-name $Identity --name $credName `
+                --issuer "https://token.actions.githubusercontent.com" --subject $subject --audiences "api://AzureADTokenExchange" --output none
+        }
+        Write-Host "Federated credential: $subject"
     }
-    Write-Host "Federated credential: $subject"
 
     if ($deployed) {
         $scope = az group show --name $ResourceGroup --query id --output tsv

@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Pauses the Azure deployment: stops the apps (ui, mlflow, postgres) and suspends the scheduled jobs.
-    Almost no cost while paused (registry and storage only). ./resume.ps1 restarts it.
+    Almost no cost while paused (storage only). ./resume.ps1 restarts it.
 
 .DESCRIPTION
     The data in PostgreSQL is LOST: it runs as a container and is not persisted (see README, "Data persistence").
