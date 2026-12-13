@@ -116,6 +116,13 @@ try {
         throw "Resource group '$ResourceGroup' already exists. Run ./teardown.ps1 first, or use -ResourceGroup <other name>."
     }
     az extension add --name containerapp --upgrade --only-show-errors
+    # Azure for Students: 1 Container Apps environment per region; one being deleted still counts
+    $others = @(az containerapp env list --query "[].{name:name, rg:resourceGroup, loc:location, state:properties.provisioningState}" --output json |
+        ConvertFrom-Json | Where-Object { ($_.loc -replace " ", "").ToLower() -eq $Location })
+    if ($others) {
+        Write-Warning ("Container Apps environment(s) already in ${Location}: " + (($others | ForEach-Object { "$($_.name) ($($_.rg), $($_.state))" }) -join ", ") +
+            ". Some subscriptions (Azure for Students) allow only one per region: delete it first, wait for its deletion to end, or use -Location <other region>.")
+    }
     foreach ($ns in "Microsoft.App", "Microsoft.OperationalInsights", "Microsoft.Storage") {
         az provider register --namespace $ns --wait --only-show-errors
     }

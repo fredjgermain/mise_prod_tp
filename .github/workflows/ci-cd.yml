@@ -97,19 +97,23 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v5
+      # No subscription-id here: after a teardown the identity has no role left, so it sees no subscription,
+      # and the login would fail. The subscription is selected in the next step, which skips if it can't.
       - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          allow-no-subscriptions: true   # after teardown, the identity has no role left: skip instead of failing
+          allow-no-subscriptions: true
       - name: Deploy this commit's image (./update.ps1)
         shell: pwsh
         run: |
-          az extension add --name containerapp --upgrade --only-show-errors
-          $exists = az group exists --name rg-taxi-demand --subscription "${{ vars.AZURE_SUBSCRIPTION_ID }}" 2>$null
-          if ($LASTEXITCODE -ne 0 -or $exists -ne "true") {
-              Write-Host "::notice::No Azure deployment (rg-taxi-demand): nothing to update. Create it with ./deploy.ps1."
+          $PSNativeCommandUseErrorActionPreference = $false
+          az account set --subscription "${{ vars.AZURE_SUBSCRIPTION_ID }}" 2>$null
+          $ok = $LASTEXITCODE -eq 0
+          if ($ok) { $ok = (az group exists --name rg-taxi-demand 2>$null) -eq "true" }
+          if (-not $ok) {
+              Write-Host "::notice::No Azure deployment (rg-taxi-demand), or no access to it yet: nothing to update. Create it with ./deploy.ps1."
               exit 0
           }
+          az extension add --name containerapp --upgrade --only-show-errors
           ./update.ps1 -Tag ${{ github.sha }}    # the image built from this commit, which passed the tests
