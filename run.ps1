@@ -31,6 +31,14 @@ function Get-RunningExecutions([string]$name) {
         --query "[?properties.status=='Running'].name" --output tsv)
 }
 
+function Show-UiUrl {
+    # the address changes with each new deployment: print it every time
+    $PSNativeCommandUseErrorActionPreference = $false
+    $fqdn = az containerapp show --resource-group $ResourceGroup --name ui --query properties.configuration.ingress.fqdn --output tsv 2>$null
+    $PSNativeCommandUseErrorActionPreference = $true
+    if ($fqdn) { Write-Host "Web UI: https://$fqdn" -ForegroundColor Cyan }
+}
+
 try {
     if ((az group exists --name $ResourceGroup) -ne "true") {
         throw "Resource group '$ResourceGroup' doesn't exist: run ./deploy.ps1 first."
@@ -49,6 +57,7 @@ try {
 
     if (-not $Wait) {
         Write-Host "Status: az containerapp job execution list --resource-group $ResourceGroup --name $Job --output table"
+        Show-UiUrl
         exit 0
     }
 
@@ -65,9 +74,11 @@ try {
 
     if ($status -eq "Succeeded") {
         Write-Host "'$Job' succeeded in $([int]((Get-Date) - $start).TotalMinutes) min." -ForegroundColor Green
+        Show-UiUrl
         exit 0
     }
     Write-Host "'$Job' ended with status '$status'. The Console logs (see above) show the step and the error." -ForegroundColor Red
+    Show-UiUrl
     exit 1
 }
 catch {

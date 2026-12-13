@@ -51,6 +51,7 @@ deploy/postgres/         PostgreSQL image for the Azure deployment (creates the 
 Dockerfile               one image for every job and app
 deploy.ps1, run.ps1,     Azure: create the deployment, run its jobs,
 update.ps1, teardown.ps1        deploy new code, delete everything
+pause.ps1, resume.ps1    Azure: stop / restart the deployment without deleting it
 setup-cicd.ps1           Azure + GitHub: one-time setup of continuous deployment
 .github/workflows/       CI/CD: tests on every push, deployment on a push to main
 .streamlit/config.toml   UI theme and server settings
@@ -117,6 +118,7 @@ Four PowerShell scripts, at the root of the repository:
 | `deploy.ps1` | creates every resource, in one resource group; starts no job | once |
 | `run.ps1` | starts the first load, or one job (`-Job etl`, `train`, `forecast`, `drift`); `-Wait` follows it to the end | after `deploy.ps1`, then whenever needed |
 | `update.ps1` | deploys a new version of the code, keeping the data and the models | after a code change |
+| `pause.ps1` / `resume.ps1` | stop the apps and suspend the jobs / restart them and run the first load again | between test sessions |
 | `teardown.ps1` | deletes everything | at the end |
 | `setup-cicd.ps1` | lets GitHub Actions deploy each push to `main` (see [CI/CD](#cicd)) | once, optional |
  Nothing needs to be installed if you use **Azure Cloud Shell**.
@@ -214,7 +216,16 @@ No need to redeploy:
 - `run.ps1` refuses to start a job that is already running. `update.ps1` refuses to run while a job is running (`-Force` to override).
 - `update.ps1` never touches the `postgres` app, so the data is kept.
 
-### 5. Remove everything
+### 5. Pause between test sessions (optional)
+
+```
+./pause.ps1
+./resume.ps1 -Wait
+```
+
+`pause.ps1` stops the apps (`ui`, `mlflow`, `postgres`) and suspends the scheduled jobs: while paused, only the registry and the storage cost anything (cents per day, against about $1 to $1.50 per day running). **The data is lost**, as on any restart of the `postgres` container (not persisted): `resume.ps1` restarts everything, then runs the first load again (`-NoLoad` to skip it). It asks for confirmation (`-Yes` to skip) and refuses while a job is running. Compared with `teardown.ps1` + `deploy.ps1`, it keeps the resources, the UI address and the CI/CD connection, and restarts in a few minutes instead of about 20.
+
+### 6. Remove everything
 
 ```
 ./teardown.ps1
