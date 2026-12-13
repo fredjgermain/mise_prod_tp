@@ -1,5 +1,7 @@
 # Forecasting hourly NYC green taxi demand
 
+[![CI/CD](https://github.com/fredjgermain/mise_prod_tp/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/fredjgermain/mise_prod_tp/actions/workflows/ci-cd.yml)
+
 An end-to-end MLOps project: forecast the number of NYC green taxi trips per hour, from the trip history, the weather and the holidays.
 
 - **Data pipelines (ETL):** fetch, validate, fill gaps, quarantine invalid rows, report every run.
@@ -8,6 +10,7 @@ An end-to-end MLOps project: forecast the number of NYC green taxi trips per hou
 - **Monitoring:** drift checks on demand and weather, and the real error of past forecasts once the data is published.
 - **Web UI** (Streamlit), read only.
 - **Deployment on Azure**, automated with the Azure CLI, and removed with one command.
+- **CI/CD** with GitHub Actions: the tests run on every push; a push to `main` that passes them is deployed to Azure.
 
 ```
 NYC TLC (trips, monthly) ─┐
@@ -48,6 +51,8 @@ deploy/postgres/         PostgreSQL image for the Azure deployment (creates the 
 Dockerfile               one image for every job and app
 deploy.ps1, run.ps1,     Azure: create the deployment, run its jobs,
 update.ps1, teardown.ps1        deploy new code, delete everything
+setup-cicd.ps1           Azure + GitHub: one-time setup of continuous deployment
+.github/workflows/       CI/CD: tests on every push, deployment on a push to main
 .streamlit/config.toml   UI theme and server settings
 ```
 
@@ -113,6 +118,7 @@ Four PowerShell scripts, at the root of the repository:
 | `run.ps1` | starts the first load, or one job (`-Job etl`, `train`, `forecast`, `drift`); `-Wait` follows it to the end | after `deploy.ps1`, then whenever needed |
 | `update.ps1` | deploys a new version of the code, keeping the data and the models | after a code change |
 | `teardown.ps1` | deletes everything | at the end |
+| `setup-cicd.ps1` | lets GitHub Actions deploy each push to `main` (see [CI/CD](#cicd)) | once, optional |
  Nothing needs to be installed if you use **Azure Cloud Shell**.
 
 **What gets created:**
@@ -151,6 +157,8 @@ Four PowerShell scripts, at the root of the repository:
    - prints the **UI address** and the next command.
 
    It takes about 15 to 20 minutes, mostly the image builds.
+
+**Build from GitHub instead of the local folder:** `./deploy.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#main` (a branch or a tag after `#`). Same option for `update.ps1`. What gets deployed is then exactly that version of the repository, whatever is on the machine running the script.
 
 **Region.** Some subscriptions, Azure for Students in particular, only allow a few regions. By default the script reads that list and takes the first of `swedencentral`, `francecentral`, `canadacentral`, `eastus2` that is allowed (or the first allowed region otherwise). Without such a policy, it uses `swedencentral`. To list the allowed regions, or to choose one:
 
@@ -209,6 +217,29 @@ No need to redeploy:
 ```
 
 This deletes the resource group with everything in it: data, models, images. It **can't be undone**, and it stops all costs.
+
+## CI/CD
+
+The workflow [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) has two jobs:
+
+| Job | When | Does |
+|---|---|---|
+| `test` | every push and pull request | installs `requirements-dev.txt` on Ubuntu, Python 3.12, and runs the test suite (offline, about 5 minutes) |
+| `deploy` | a push to `main`, once `test` passes | signs in to Azure and runs `./update.ps1`: new image, jobs and apps updated, data and models kept |
+
+**Continuous deployment needs a one-time setup** by the owner of the Azure subscription, after `az login`:
+
+```
+./setup-cicd.ps1
+```
+
+It creates a managed identity in its own resource group (`rg-taxi-cicd`, free, kept by `teardown.ps1`) and lets this repository's `main` branch sign in as it. The sign-in uses OIDC: no password or secret is stored in GitHub, only three identifiers set as repository variables. The identity gets the Contributor role on the deployment's resource group only (`deploy.ps1` grants it again after a teardown and redeployment). `deploy` is skipped while the variables don't exist, and it ends with a notice, not an error, when there is no deployment.
+
+**Without the setup, or on another subscription** (e.g. the teacher's): the tests still run on every push, and deploying a new version is one manual command, `./update.ps1` (or `./update.ps1 -Repo <url>#main` to build exactly what is on GitHub). In an ideal setting, every subscription that hosts the deployment would be connected to the repository and nothing would be manual; here the connection belongs to the subscription that runs `setup-cicd.ps1`.
+
+**Limits:**
+- `deploy` refuses to run while an Azure job is running (the workflow run fails; run it again from the Actions tab).
+- It never updates the `postgres` app, so the data isn't lost; schema changes in the database aren't handled (none so far).
 
 ## License and data
 

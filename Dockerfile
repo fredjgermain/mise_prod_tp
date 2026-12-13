@@ -1,8 +1,10 @@
 FROM python:3.12-slim
 
+# GIT_PYTHON_REFRESH=quiet: MLflow looks for git to tag runs with the code version; there is none in the image
 ENV TZ=America/New_York \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/src \
+    GIT_PYTHON_REFRESH=quiet
 
 # tzdata: local time = New York (taxi times); libgomp1: needed by xgboost
 RUN apt-get update \

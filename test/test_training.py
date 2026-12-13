@@ -96,3 +96,11 @@ def test_no_promote(fixed_db, tmp_path, mlflow_store):
     db, _ = fixed_db
     train(db, tmp_path, "--no-promote")
     assert last_run()["tags.registry"] == "v1 registered" and alias_version("champion") is None
+
+
+def test_main_with_postgresql_source(fixed_db, tmp_path, mlflow_store, monkeypatch):
+    '''On Azure, describe_db() returns a postgresql:// URL (password hidden): logging the datasets must not fail.'''
+    monkeypatch.setattr(training, "describe_db", lambda db: "postgresql://taxiadmin:***@postgres:5432/taxi?sslmode=disable")
+    db, _ = fixed_db
+    assert train(db, tmp_path) == 0
+    assert last_run()["params.data_source"].startswith("postgresql://taxiadmin:***@")      # where the data came from, still logged

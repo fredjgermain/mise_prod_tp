@@ -2,8 +2,11 @@
 Web UI: NYC green taxi demand.   streamlit run src/ui/app.py   (from tp/)
 
 Read only: it shows what etl_orchestration.py, training.py, forecasting.py and drift.py stored in
-data/local.db and the MLflow store. It never calls an API, never trains, never forecasts.
-Environment variables: TP_DB (database path), MLFLOW_TRACKING_URI, MLFLOW_UI_URL.
+the database (data/local.db, or PostgreSQL on Azure) and the MLflow store. It never calls an API, never trains,
+never forecasts.
+Environment variables: TP_DB (database path), DATABASE_URL (Azure), MLFLOW_TRACKING_URI, MLFLOW_UI_URL.
+On Azure (DATABASE_URL set), the commands shown are the deployment's (./run.ps1), and the MLflow links are
+hidden: the MLflow server is internal, unless MLFLOW_UI_URL gives a reachable address.
 '''
 import os
 import sys
@@ -23,6 +26,20 @@ from ui import data                                         # noqa: E402
 
 DB = Path(os.getenv("TP_DB", DEFAULT_DB))
 TTL = 300                                                   # cached reads expire after 5 minutes (or "Refresh")
+DEPLOYED = bool(os.getenv("DATABASE_URL"))                  # Azure deployment (PostgreSQL); local runs use SQLite
+SHOW_MLFLOW_LINKS = not DEPLOYED or bool(os.getenv("MLFLOW_UI_URL"))   # on Azure, MLflow isn't reachable from a browser
+
+# how to run each step: (locally, on the Azure deployment from a clone of the repository)
+RUN = {
+    "etl": ("python src/etl_orchestration.py", "./run.ps1 -Job etl"),
+    "train": ("python src/training.py", "./run.ps1 -Job train"),
+    "forecast": ("python src/forecasting.py --horizon 0 --no-fetch-future", "./run.ps1 -Job forecast"),
+    "drift": ("python src/drift.py", "./run.ps1 -Job drift"),
+}
+
+
+def run_cmd(step: str) -> str:
+    return RUN[step][DEPLOYED]
 COLORS = {"realized": "#1f77b4", "forecast": "#ff7f0e", "band": "rgba(255,127,14,0.15)"}
 
 METRIC_HELP = {
@@ -104,8 +121,13 @@ def sidebar() -> None:
             st.rerun()
         st.caption(f"Data is read once and kept {TTL // 60} min. Refresh after a new ETL, training or forecast run.")
         st.divider()
-        st.link_button("Open the MLflow UI", data.MLFLOW_UI, width="stretch")
-        st.caption("The MLflow UI must be running: `mlflow ui --backend-store-uri sqlite:///data/mlflow.db --port 5000`")
+        if SHOW_MLFLOW_LINKS:
+            st.link_button("Open the MLflow UI", data.MLFLOW_UI, width="stretch")
+            if not DEPLOYED:
+                st.caption("The MLflow UI must be running: `mlflow ui --backend-store-uri sqlite:///data/mlflow.db --port 5000`")
+        else:
+            st.caption("Azure deployment: the MLflow server is internal (no login), so its UI isn't reachable from here. "
+                       "Runs, models and figures are shown in these tabs.")
 
 
 # TAB 1: HOME ------------------------------------------------------------------
@@ -144,12 +166,12 @@ def tab_home(status: dict) -> None:
                       fontname="Helvetica", fontsize=11, margin="0.20,0.10"];
                 edge [color="#9aa0a6", arrowsize=0.7];
                 tlc [label="NYC TLC\\n(trips, monthly)"]; meteo [label="Open-Meteo\\n(weather)"]; hol [label="holidays\\n(package)"];
-                etl [label="ETL\\nextract, validate,\\nfill gaps, quarantine"]; db [label="local.db\\n(curated tables)", shape=cylinder];
+                etl [label="ETL\\nextract, validate,\\nfill gaps, quarantine"]; db [label="DB_LABEL\\n(curated tables)", shape=cylinder];
                 train [label="Training\\nXGBoost"]; reg [label="MLflow registry\\n@champion", shape=cylinder];
                 fc [label="Forecasting\\n(recursive)"]; drift [label="Monitoring\\n(drift, real error)"]; ui [label="This UI", fillcolor="#fde9d9"];
                 tlc -> etl; meteo -> etl; hol -> etl; etl -> db; db -> train -> reg -> fc; db -> fc; db -> drift; fc -> drift;
                 fc -> ui; reg -> ui; db -> ui; drift -> ui;
-            }''', width="stretch")
+            }'''.replace("DB_LABEL", "PostgreSQL" if DEPLOYED else "local.db"), width="stretch")
     st.subheader("Data and model")
     st.markdown(
         "- **Taxi:** NYC TLC trip records, aggregated per hour. Published monthly, about **2 months late**.\n"
@@ -163,14 +185,26 @@ def tab_home(status: dict) -> None:
     )
 
     st.subheader("How to update what you see here")
-    st.code(
-        "python src/etl_orchestration.py                      # 1. new data (taxi, weather, holidays)\n"
-        "python src/training.py                               # 2. train, register, promote\n"
-        "python src/forecasting.py --horizon 0 --no-fetch-future   # 3. forecast up to now, no weather API call\n"
-        "python src/drift.py                                  # 4. optional: drift report\n"
-        "# then press 'Refresh data' in the sidebar",
-        language="bash",
-    )
+    if DEPLOYED:
+        st.markdown("On Azure, scheduled jobs do it: ETL, forecast and drift every day (11:00, 11:30 and 12:00 UTC), "
+                    "training every month (the 20th). To run one now, from a clone of the repository:")
+        st.code(
+            "./run.ps1 -Job etl         # 1. new data (taxi, weather, holidays)\n"
+            "./run.ps1 -Job train       # 2. train, register, promote\n"
+            "./run.ps1 -Job forecast    # 3. forecast up to now, no weather API call\n"
+            "./run.ps1 -Job drift       # 4. drift report\n"
+            "# add -Wait to follow the job; then press 'Refresh data' in the sidebar",
+            language="powershell",
+        )
+    else:
+        st.code(
+            "python src/etl_orchestration.py                      # 1. new data (taxi, weather, holidays)\n"
+            "python src/training.py                               # 2. train, register, promote\n"
+            "python src/forecasting.py --horizon 0 --no-fetch-future   # 3. forecast up to now, no weather API call\n"
+            "python src/drift.py                                  # 4. optional: drift report\n"
+            "# then press 'Refresh data' in the sidebar",
+            language="bash",
+        )
 
 
 # TAB 2: DATA ------------------------------------------------------------------
@@ -259,7 +293,7 @@ def tab_data(status: dict) -> None:
     st.subheader("ETL history")
     reports = load_etl_reports()
     if reports.empty:
-        st.info("No ETL report yet: run `python src/etl_orchestration.py`.")
+        st.info(f"No ETL report yet: run `{run_cmd('etl')}`.")
     else:
         shown = reports[["start_time", "pipeline_name", "status", "duration_s", "n_fetched", "n_raw", "n_curated",
                          "n_quarantined", "interval", "error"]]
@@ -280,7 +314,7 @@ def tab_data(status: dict) -> None:
 def tab_models() -> None:
     models = load_models()
     if models.empty:
-        st.info("No registered model yet: run `python src/training.py`.")
+        st.info(f"No registered model yet: run `{run_cmd('train')}`.")
         return
 
     st.subheader("Registered versions")
@@ -335,14 +369,15 @@ def tab_models() -> None:
                          hide_index=True, width="stretch")
         with st.expander("Parameters"):
             st.json(detail["params"])
-        st.link_button("Open this run in MLflow", detail["url"])
+        if SHOW_MLFLOW_LINKS:
+            st.link_button("Open this run in MLflow", detail["url"])
 
 
 # TAB 4: FORECAST --------------------------------------------------------------
 def tab_forecast(status: dict) -> None:
     runs = load_forecast_runs()
     if runs.empty:
-        st.info("No forecast yet: run `python src/forecasting.py --horizon 0 --no-fetch-future`.")
+        st.info(f"No forecast yet: run `{run_cmd('forecast')}`.")
         return
 
     labels = {f"{fmt_time(r.start)} · model v{r.model_version} · until {fmt_time(r.end)}": r for r in runs.itertuples()}
@@ -410,7 +445,8 @@ def tab_monitoring() -> None:
     drift = load_drift_runs()
     st.subheader("Drift")
     if drift.empty:
-        st.info("No drift report yet: run `python src/drift.py` (optional: `--forecast-run <id>` to score a past forecast).")
+        st.info(f"No drift report yet: run `{run_cmd('drift')}`"
+                + (" (optional: `--forecast-run <id>` to score a past forecast)." if not DEPLOYED else "."))
     else:
         latest = drift.iloc[-1]
         cols = st.columns(2)
@@ -428,14 +464,15 @@ def tab_monitoring() -> None:
         st.markdown("**Latest scores** (demand: normed Wasserstein, drift if ≥ 0.2; weather: K-S p-value, drift if < 0.05)")
         st.dataframe(pd.DataFrame([scores]), hide_index=True)
         if latest.get("target_drift_detected") == 1:
-            st.warning("Demand has drifted compared with last year: consider retraining (`python src/training.py`).")
+            st.warning(f"Demand has drifted compared with last year: consider retraining (`{run_cmd('train')}`).")
 
     st.subheader("Real error of past forecasts")
     runs = load_forecast_runs()
     scored = runs[runs["realized_mae"].notna()] if "realized_mae" in runs else runs.iloc[0:0]
     if scored.empty:
         st.caption("No forecast scored yet. Once TLC publishes the forecast months: "
-                   "`python src/drift.py --forecast-run <run id>`.")
+                   "`python src/drift.py --forecast-run <run id>`"
+                   + (" (local runs only: not automated on Azure yet)." if DEPLOYED else "."))
     else:
         st.dataframe(scored[["start", "model_version", "last_realized", "end", "realized_mae"]], hide_index=True)
 
@@ -447,7 +484,11 @@ def main() -> None:
         status = load_status()
     except Exception as e:                                  # missing database, broken store...
         st.error(f"Could not read the project data: {e}")
-        st.info("Check that the database exists (run the ETL first, or check TP_DB) and that the MLflow store is reachable.")
+        if DEPLOYED:
+            st.info("Azure: the first load may not be done yet (`./run.ps1 -Wait`), or the `postgres` container restarted "
+                    "and lost its data (not persisted): run `./run.ps1` again. Check the MLflow app is running too.")
+        else:
+            st.info("Check that the database exists (run the ETL first, or check TP_DB) and that the MLflow store is reachable.")
         st.stop()
 
     for warning in status["warnings"]:

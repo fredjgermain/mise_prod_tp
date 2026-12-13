@@ -20,13 +20,19 @@
     without such a policy, swedencentral. List the allowed regions:
     az policy assignment list --disable-scope-strict-match --query "[].parameters.listOfAllowedLocations.value[]" --output tsv
 
+.PARAMETER Repo
+    Build the images from a public Git repository instead of this folder, e.g.
+    https://github.com/owner/repo.git#main (a branch or a tag after #; default branch "main").
+
 .EXAMPLE
     ./deploy.ps1
     ./deploy.ps1 -Location francecentral
+    ./deploy.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#main
 #>
 param(
     [string]$Location = "",                               # empty: chosen automatically (see .PARAMETER Location)
-    [string]$ResourceGroup = "rg-taxi-demand"
+    [string]$ResourceGroup = "rg-taxi-demand",
+    [string]$Repo = ""                                    # empty: build from this folder
 )
 
 $PreferredLocations = @("swedencentral", "francecentral", "canadacentral", "eastus2")    # tried in this order
@@ -38,6 +44,13 @@ Push-Location $PSScriptRoot                           # the image is built from 
 $started = Get-Date
 
 function Step([string]$text) { Write-Host "`n=== $text ($([int]((Get-Date) - $started).TotalMinutes) min)" -ForegroundColor Cyan }
+function Get-BuildContexts([string]$repo) {
+    # (main image, postgres image) build contexts: this folder, or a Git repository URL "url#ref" (ref:subfolder)
+    if (-not $repo) { return ".", "deploy/postgres" }
+    if ($repo -notmatch "^https://") { throw "-Repo must be an https Git URL, e.g. https://github.com/owner/repo.git#main" }
+    if ($repo -notmatch "#") { $repo += "#main" }
+    return $repo, "${repo}:deploy/postgres"
+}
 function New-RandomString([int]$length) { -join ((97..122) + (48..57) | Get-Random -Count $length | ForEach-Object { [char]$_ }) }
 
 try {
@@ -92,8 +105,10 @@ try {
     # 2. REGISTRY AND IMAGES --------------------------------------------------------------------------
     Step "Container registry $Acr and image builds (in Azure)"
     az acr create --resource-group $ResourceGroup --name $Acr --location $Location --sku Basic --admin-enabled true --output none
-    az acr build --registry $Acr --image "taxi:$Tag" .
-    az acr build --registry $Acr --image "postgres-taxi:$Tag" deploy/postgres
+    $Context, $PgContext = Get-BuildContexts $Repo
+    Write-Host "Source: $Context"
+    az acr build --registry $Acr --image "taxi:$Tag" $Context
+    az acr build --registry $Acr --image "postgres-taxi:$Tag" $PgContext
     $AcrUser = az acr credential show --name $Acr --query username --output tsv
     $AcrPass = az acr credential show --name $Acr --query "passwords[0].value" --output tsv
     $Registry = @("--registry-server", "$Acr.azurecr.io", "--registry-username", $AcrUser, "--registry-password", $AcrPass)
@@ -136,8 +151,9 @@ try {
 
     # 6. MLFLOW SERVER (internal only: it has no login) -----------------------------------------------
     Step "MLflow server"
+    #    1 vCPU / 2 GiB: with 1 GiB the server reached ~950 MB and was killed (exit 137, out of memory)
     az containerapp create --resource-group $ResourceGroup --name mlflow --environment $Cae --image $Img @Registry `
-        --ingress internal --target-port 5000 --min-replicas 1 --max-replicas 1 --cpu 0.5 --memory 1Gi `
+        --ingress internal --target-port 5000 --min-replicas 1 --max-replicas 1 --cpu 1 --memory 2Gi `
         --secrets "backend=$MlflowDb" "storage=$StConn" `
         --env-vars "MLFLOW_BACKEND_STORE_URI=secretref:backend" "AZURE_STORAGE_CONNECTION_STRING=secretref:storage" `
                    "MLFLOW_ARTIFACTS_DESTINATION=wasbs://mlflow@$Sa.blob.core.windows.net/artifacts" `
@@ -168,6 +184,16 @@ try {
         --env-vars "DATABASE_URL=secretref:db" "MLFLOW_TRACKING_URI=http://mlflow" "TZ=America/New_York" `
         --command "sh" --args "deploy/ui.sh" --output none
     $UiUrl = "https://" + (az containerapp show --resource-group $ResourceGroup --name ui --query properties.configuration.ingress.fqdn --output tsv)
+
+    # CI/CD: if the GitHub deployment identity exists (./setup-cicd.ps1), let it update this resource group
+    $PSNativeCommandUseErrorActionPreference = $false
+    $cicd = az identity show --resource-group rg-taxi-cicd --name id-taxi-github --query principalId --output tsv 2>$null
+    $PSNativeCommandUseErrorActionPreference = $true
+    if ($cicd) {
+        Step "CI/CD: Contributor role for the GitHub identity"
+        az role assignment create --assignee-object-id $cicd --assignee-principal-type ServicePrincipal --role Contributor `
+            --scope (az group show --name $ResourceGroup --query id --output tsv) --output none
+    }
 
     # 9. WAIT FOR MLFLOW: the jobs need it --------------------------------------------------------------
     Step "Waiting for the MLflow server"

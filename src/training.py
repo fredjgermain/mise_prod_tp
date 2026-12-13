@@ -114,10 +114,11 @@ def main(argv: list[str] | None = None) -> int:
             "n_features": len(features), "n_lag_features": len(LAG_COLS), "history_hours": HISTORY_HOURS,
         })
 
-        # datasets: schema + digest (a fingerprint of the data, not a copy)
-        source = describe_db(args.db)
-        mlflow.log_input(mlflow.data.from_pandas(trainset, source=source, name="train", targets=TARGET), context="training")
-        mlflow.log_input(mlflow.data.from_pandas(testset, source=source, name="test", targets=TARGET), context="evaluation")
+        # datasets: schema + digest (a fingerprint of the data, not a copy).
+        # No source= : MLflow only resolves file paths and a few URI schemes, not postgresql:// (issue 12).
+        mlflow.log_param("data_source", describe_db(args.db))
+        mlflow.log_input(mlflow.data.from_pandas(trainset, name="train", targets=TARGET), context="training")
+        mlflow.log_input(mlflow.data.from_pandas(testset, name="test", targets=TARGET), context="evaluation")
 
         # Training --------------------------------------------
         t0 = time.perf_counter()

@@ -11,11 +11,13 @@
 
 .EXAMPLE
     ./update.ps1                       # build the local code and deploy it
+    ./update.ps1 -Repo https://github.com/fredjgermain/mise_prod_tp.git#main    # build what is on GitHub
     ./update.ps1 -Tag v202612121530    # roll back to an image already built (no build)
 #>
 param(
     [string]$ResourceGroup = "rg-taxi-demand",
     [string]$Tag = "",                                 # empty: build a new image; otherwise use this existing tag
+    [string]$Repo = "",                                # empty: build from this folder; else a Git URL "url#branch-or-tag"
     [switch]$Force
 )
 
@@ -49,18 +51,20 @@ try {
     }
     else {
         $Tag = "v$(Get-Date -Format yyyyMMddHHmm)"
-        Write-Host "`n=== Building taxi:$Tag from the local code (in Azure)" -ForegroundColor Cyan
-        az acr build --registry $Acr --image "taxi:$Tag" .
+        if ($Repo -and $Repo -notmatch "^https://") { throw "-Repo must be an https Git URL, e.g. https://github.com/owner/repo.git#main" }
+        $Context = if (-not $Repo) { "." } elseif ($Repo -match "#") { $Repo } else { "$Repo#main" }
+        Write-Host "`n=== Building taxi:$Tag from $(if ($Repo) { $Context } else { 'the local code' }) (in Azure)" -ForegroundColor Cyan
+        az acr build --registry $Acr --image "taxi:$Tag" $Context
     }
     $Img = "$Acr.azurecr.io/taxi:$Tag"
 
     Write-Host "`n=== Updating the jobs and apps to taxi:$Tag" -ForegroundColor Cyan
     foreach ($j in $Jobs) {
-        az containerapp job update --resource-group $ResourceGroup --name $j --image $Img --output none
+        az containerapp job update --resource-group $ResourceGroup --name $j --image $Img --only-show-errors --output none
         Write-Host "  job $j"
     }
     foreach ($a in $Apps) {
-        az containerapp update --resource-group $ResourceGroup --name $a --image $Img --output none
+        az containerapp update --resource-group $ResourceGroup --name $a --image $Img --only-show-errors --output none
         Write-Host "  app $a"
     }
 

@@ -1,0 +1,66 @@
+# CI/CD
+#   test:   on every push and pull request, install the dependencies and run the test suite.
+#   deploy: on a push to main, once the tests pass, deploy the new code to Azure with ./update.ps1
+#           (new image, jobs and apps updated; the data and the models are kept).
+#           Runs only if the repository variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID
+#           exist (set once by ./setup-cicd.ps1), and only if the Azure deployment exists (./deploy.ps1).
+#           No password or secret: GitHub signs in to Azure with OIDC (federated credential).
+name: CI/CD
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: America/New_York               # same local time as the deployment (taxi times are New York time)
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+      GIT_PYTHON_REFRESH: quiet
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install the dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run the tests
+        run: python -m pytest -q
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write                    # OIDC token for azure/login
+      contents: read
+    concurrency:
+      group: azure-deploy                # one deployment at a time, never cancelled midway
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true   # after teardown, the identity has no role left: skip instead of failing
+      - name: Deploy the new code (./update.ps1)
+        shell: pwsh
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          $exists = az group exists --name rg-taxi-demand --subscription "${{ vars.AZURE_SUBSCRIPTION_ID }}" 2>$null
+          if ($LASTEXITCODE -ne 0 -or $exists -ne "true") {
+              Write-Host "::notice::No Azure deployment (rg-taxi-demand): nothing to update. Create it with ./deploy.ps1."
+              exit 0
+          }
+          ./update.ps1
