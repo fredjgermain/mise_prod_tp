@@ -21,7 +21,7 @@
     ./setup-cicd.ps1 -Repo someone/mise_prod_tp -Branch main
 #>
 param(
-    [string]$Repo = "",                                   # owner/name; default: from the git remote "origin"
+    [string]$Repo = "",                                   # owner/name; default: the git remote "origin", else fredjgermain/mise_prod_tp
     [string]$Branch = "main",
     [string]$ResourceGroup = "rg-taxi-demand",            # the deployment (deploy.ps1)
     [string]$CicdGroup = "rg-taxi-cicd",                  # the identity's own group: survives teardown.ps1
@@ -48,9 +48,13 @@ function Grant-Contributor([string]$principalId, [string]$scope) {
 
 try {
     if (-not $Repo) {
-        $url = git -C $PSScriptRoot remote get-url origin
-        if ($url -notmatch "github\.com[:/](?<repo>[^/]+/[^/]+?)(\.git)?$") { throw "Can't read owner/name from '$url': use -Repo owner/name." }
-        $Repo = $Matches.repo
+        $url = $null
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $url = git -C $PSScriptRoot remote get-url origin 2>$null
+        } catch { }                                       # git not installed
+        finally { $PSNativeCommandUseErrorActionPreference = $true }
+        $Repo = if ($url -match "github\.com[:/](?<repo>[^/]+/[^/]+?)(\.git)?$") { $Matches.repo } else { "fredjgermain/mise_prod_tp" }
     }
     $account = az account show --output json | ConvertFrom-Json
     $deployed = (az group exists --name $ResourceGroup) -eq "true"

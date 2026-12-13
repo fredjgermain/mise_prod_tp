@@ -22,7 +22,8 @@
 
 .PARAMETER Repo
     Source of the images: a public Git repository, "https://github.com/owner/repo.git#branch-or-tag".
-    Default: the GitHub repository of this clone (git remote "origin"), branch main. So the deployment is
+    Default: the GitHub repository of this clone (git remote "origin"), branch main; outside a clone (only the
+    scripts were downloaded), https://github.com/fredjgermain/mise_prod_tp.git#main. So the deployment is
     what is on GitHub: local changes that are not pushed are NOT included (use -Local for them).
 
 .PARAMETER Local
@@ -50,17 +51,23 @@ Push-Location $PSScriptRoot                           # the image is built from 
 $started = Get-Date
 
 function Step([string]$text) { Write-Host "`n=== $text ($([int]((Get-Date) - $started).TotalMinutes) min)" -ForegroundColor Cyan }
+$DefaultRepo = "https://github.com/fredjgermain/mise_prod_tp.git#main"   # when the scripts aren't in a git clone
+
 function Resolve-Repo([string]$repo, [bool]$local) {
     # Source of the images: "" = this folder; otherwise a Git URL "https://...git#branch-or-tag".
-    # Default: the GitHub repository of this clone (git remote "origin"), branch main.
+    # Default: the GitHub repository of this clone (git remote "origin"), branch main;
+    # outside a clone (only the scripts were downloaded): $DefaultRepo.
     if ($local) { return "" }
     if (-not $repo) {
-        $PSNativeCommandUseErrorActionPreference = $false
-        $url = git -C $PSScriptRoot remote get-url origin 2>$null
-        $PSNativeCommandUseErrorActionPreference = $true
+        $url = $null
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $url = git -C $PSScriptRoot remote get-url origin 2>$null
+        } catch { }                                       # git not installed
+        finally { $PSNativeCommandUseErrorActionPreference = $true }
         if ($url -match "^https://") { $repo = ($url -replace "\.git$", "") + ".git#main" }
         elseif ($url -match "^git@github\.com:(?<path>.+?)(\.git)?$") { $repo = "https://github.com/$($Matches.path).git#main" }
-        else { Write-Warning "No https remote 'origin' for this folder: building from the local files."; return "" }
+        else { Write-Host "Not in a git clone: using $DefaultRepo"; $repo = $DefaultRepo }
     }
     if ($repo -notmatch "^https://") { throw "-Repo must be an https Git URL, e.g. https://github.com/owner/repo.git#main" }
     if ($repo -notmatch "#") { $repo += "#main" }

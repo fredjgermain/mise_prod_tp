@@ -27,17 +27,23 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true      # a failing az command stops the script
 $env:PYTHONIOENCODING = "utf-8"                       # Windows: az crashes on some characters of the build logs
 Push-Location $PSScriptRoot                           # the image is built from the repository root
+$DefaultRepo = "https://github.com/fredjgermain/mise_prod_tp.git#main"   # when the scripts aren't in a git clone
+
 function Resolve-Repo([string]$repo, [bool]$local) {
     # Source of the images: "" = this folder; otherwise a Git URL "https://...git#branch-or-tag".
-    # Default: the GitHub repository of this clone (git remote "origin"), branch main.
+    # Default: the GitHub repository of this clone (git remote "origin"), branch main;
+    # outside a clone (only the scripts were downloaded): $DefaultRepo.
     if ($local) { return "" }
     if (-not $repo) {
-        $PSNativeCommandUseErrorActionPreference = $false
-        $url = git -C $PSScriptRoot remote get-url origin 2>$null
-        $PSNativeCommandUseErrorActionPreference = $true
+        $url = $null
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $url = git -C $PSScriptRoot remote get-url origin 2>$null
+        } catch { }                                       # git not installed
+        finally { $PSNativeCommandUseErrorActionPreference = $true }
         if ($url -match "^https://") { $repo = ($url -replace "\.git$", "") + ".git#main" }
         elseif ($url -match "^git@github\.com:(?<path>.+?)(\.git)?$") { $repo = "https://github.com/$($Matches.path).git#main" }
-        else { Write-Warning "No https remote 'origin' for this folder: building from the local files."; return "" }
+        else { Write-Host "Not in a git clone: using $DefaultRepo"; $repo = $DefaultRepo }
     }
     if ($repo -notmatch "^https://") { throw "-Repo must be an https Git URL, e.g. https://github.com/owner/repo.git#main" }
     if ($repo -notmatch "#") { $repo += "#main" }

@@ -162,6 +162,8 @@ Four PowerShell scripts, at the root of the repository:
 - `-Repo https://github.com/<owner>/<repo>.git#v1.0`: another branch, a tag, or another repository (public);
 - `-Local`: the files of the local folder instead (no push needed).
 
+The clone only provides the scripts. Without a clone (only the `.ps1` files downloaded), the scripts build from `https://github.com/fredjgermain/mise_prod_tp.git#main`.
+
 **Region.** Some subscriptions, Azure for Students in particular, only allow a few regions. By default the script reads that list and takes the first of `swedencentral`, `francecentral`, `canadacentral`, `eastus2` that is allowed (or the first allowed region otherwise). Without such a policy, it uses `swedencentral`. To list the allowed regions, or to choose one:
 
 ```
