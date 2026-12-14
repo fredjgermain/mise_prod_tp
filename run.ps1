@@ -31,12 +31,39 @@ function Get-RunningExecutions([string]$name) {
         --query "[?properties.status=='Running'].name" --output tsv)
 }
 
-function Show-UiUrl {
-    # the address changes with each new deployment: print it every time
+function Get-LogsUrl([string]$execution) {
+    # Portal link that opens Log Analytics with this execution's console log, query already run.
+    # Same format as the portal's "Share -> Copy link to query" (query gzip-compressed, base64); not documented
+    # by Microsoft: if it stops working, the fallback is Portal -> job -> Execution history -> Console.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $ws = az monitor log-analytics workspace list --resource-group $ResourceGroup --query "[0].id" --output tsv 2>$null
+    $tenant = az account show --query tenantId --output tsv 2>$null
+    $PSNativeCommandUseErrorActionPreference = $true
+    if (-not $ws -or -not $tenant) { return $null }
+    $query = "ContainerAppConsoleLogs_CL`n| where ContainerGroupName_s startswith `"$execution`"`n" +
+             "| project TimeGenerated, Log_s`n| order by TimeGenerated asc"
+    $buffer = [IO.MemoryStream]::new()
+    $gzip = [IO.Compression.GZipStream]::new($buffer, [IO.Compression.CompressionMode]::Compress)
+    $bytes = [Text.Encoding]::UTF8.GetBytes($query)
+    $gzip.Write($bytes, 0, $bytes.Length); $gzip.Close()
+    $q = [Uri]::EscapeDataString([Convert]::ToBase64String($buffer.ToArray()))
+    return "https://portal.azure.com/#@$tenant/blade/Microsoft_Azure_Monitoring_Logs/LogsBlade/resourceId/" +
+           [Uri]::EscapeDataString($ws) + "/source/LogsBlade.AnalyticsShareLinkToQuery/q/$q/timespan/P1D"
+}
+
+function Show-Links([string]$execution) {
+    # printed last, every time: the UI address changes with each new deployment, the logs with each run
     $PSNativeCommandUseErrorActionPreference = $false
     $fqdn = az containerapp show --resource-group $ResourceGroup --name ui --query properties.configuration.ingress.fqdn --output tsv 2>$null
     $PSNativeCommandUseErrorActionPreference = $true
-    if ($fqdn) { Write-Host "Web UI: https://$fqdn" -ForegroundColor Cyan }
+    if ($fqdn) {
+        Write-Host "`nWeb UI (reload the page, or click Refresh data, to see the new results)" -ForegroundColor Green
+        Write-Host "https://$fqdn" -ForegroundColor Cyan
+    }
+    $logs = Get-LogsUrl $execution
+    Write-Host "`nRun logs of $execution (the lines arrive 2 to 5 minutes late: click Run in the page to refresh)" -ForegroundColor Green
+    if ($logs) { Write-Host $logs -ForegroundColor Cyan }
+    else { Write-Host "Portal -> $ResourceGroup -> $Job -> Execution history -> $execution -> Console" -ForegroundColor Cyan }
 }
 
 try {
@@ -53,11 +80,10 @@ try {
 
     $execution = az containerapp job start --resource-group $ResourceGroup --name $Job --query name --output tsv
     Write-Host "Started '$Job': execution $execution" -ForegroundColor Green
-    Write-Host "Logs: Portal -> $ResourceGroup -> $Job -> Execution history -> $execution -> Console logs (a few minutes late)"
 
     if (-not $Wait) {
         Write-Host "Status: az containerapp job execution list --resource-group $ResourceGroup --name $Job --output table"
-        Show-UiUrl
+        Show-Links $execution
         exit 0
     }
 
@@ -74,11 +100,11 @@ try {
 
     if ($status -eq "Succeeded") {
         Write-Host "'$Job' succeeded in $([int]((Get-Date) - $start).TotalMinutes) min." -ForegroundColor Green
-        Show-UiUrl
+        Show-Links $execution
         exit 0
     }
-    Write-Host "'$Job' ended with status '$status'. The Console logs (see above) show the step and the error." -ForegroundColor Red
-    Show-UiUrl
+    Write-Host "'$Job' ended with status '$status'. The run logs (link below) show the step and the error." -ForegroundColor Red
+    Show-Links $execution
     exit 1
 }
 catch {

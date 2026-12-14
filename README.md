@@ -181,7 +181,7 @@ A region that the policy doesn't allow is refused right away, before anything is
 This starts the `bootstrap` job: ETL → training → forecast → drift, in one execution. It took about 2 minutes on an empty database (measured 2026-12-13; the full ETL, every TLC month since 2024, is the longest part). The job allows up to 4 hours, should the sources be slow.
 
 - **`-Wait`** prints the status every 30 seconds until the end. Without it, the script returns right away. Either way, the job runs in Azure: closing the window doesn't stop it.
-- **Progress:** Portal → resource group → `bootstrap` → Execution history → Console logs. You'll see `[bootstrap] 1/4 ETL`, one `[FETCHING] ...` line per TLC month, then `2/4 training`, `3/4 forecast`, `4/4 drift`, `done`.
+- **Progress:** `run.ps1` prints a link that opens the run's console log in the portal (Log Analytics, query already run). The lines arrive 2 to 5 minutes late: click **Run** in that page to refresh. Without the link: Portal → resource group → `bootstrap` → Execution history → Console. You'll see `[bootstrap] 1/4 ETL`, one `[FETCHING] ...` line per TLC month, then `2/4 training`, `3/4 forecast`, `4/4 drift`, `done`.
 - **Status only:**
 
   ```
