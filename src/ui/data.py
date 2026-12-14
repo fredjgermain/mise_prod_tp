@@ -128,7 +128,8 @@ def taxi_monthly(taxi: pd.DataFrame) -> pd.DataFrame:
 
 
 # MODELS (registry) ------------------------------------------------------------
-MODEL_METRICS = ["r2", "mae", "mae_pct", "rmse", "rmse_pct", "residual_mean", "residual_std", "ljung_box_p_lag24"]
+MODEL_METRICS = ["r2", "mae", "mae_pct", "rmse", "rmse_pct", "residual_mean", "residual_std", "ljung_box_p_lag24",
+                 "train_r2", "train_mae", "r2_gap", "mae_ratio", "best_n_trees"]   # overfitting: missing before 2026-12-13
 
 
 def models() -> pd.DataFrame:
@@ -183,7 +184,8 @@ def champion_version() -> int | None:
 
 
 def model_detail(run_id: str, top: int = 20) -> dict:
-    '''Params, all metrics, top feature importances and the local path of the test figure of a training run.'''
+    '''Params, all metrics, top feature importances and the local paths of the figures of a training run
+    (figure: test set, learning_curve: overfitting check; None when not logged, e.g. trained before 2026-12-13).'''
     connect_mlflow()
     run = MlflowClient().get_run(run_id)
     try:                                                # log_table writes {"columns": [...], "data": [[...], ...]}
@@ -196,8 +198,12 @@ def model_detail(run_id: str, top: int = 20) -> dict:
         figure = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="figures/test_last_2_weeks.png")
     except (MlflowException, OSError):
         figure = None
+    try:
+        learning_curve = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="figures/learning_curve.png")
+    except (MlflowException, OSError):
+        learning_curve = None
     return {"params": dict(run.data.params), "metrics": dict(run.data.metrics),
-            "importance": importance, "figure": figure, "url": run_url(run)}
+            "importance": importance, "figure": figure, "learning_curve": learning_curve, "url": run_url(run)}
 
 
 # FORECASTS --------------------------------------------------------------------

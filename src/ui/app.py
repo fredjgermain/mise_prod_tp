@@ -51,7 +51,18 @@ METRIC_HELP = {
     "residual_mean": "Mean of (realized - predicted): > 0 means the model under-forecasts on average.",
     "residual_std": "Spread of the errors (used for the uncertainty band of the forecast).",
     "ljung_box_p_lag24": "Ljung-Box p-value at 24 h: small (< 0.05) means the errors still contain a daily pattern.",
+    "train_r2": "r2 on the training set, the data the model learned from. Much higher than the test r2: overfitting.",
+    "train_mae": "MAE on the training set.",
+    "train_rmse": "RMSE on the training set.",
+    "train_mae_pct": "MAE % on the training set.",
+    "r2_gap": "Train r2 - test r2: about 0.02 or less is healthy; large means the model memorized the training period.",
+    "mae_ratio": "Test MAE / train MAE: near 1 to 1.3 the model generalizes; 2 or more it overfits.",
+    "best_n_trees": "Number of trees where the test RMSE is lowest (learning curve). Far below n_estimators: extra trees add nothing or overfit.",
+    "best_test_rmse": "Lowest test RMSE along the learning curve.",
+    "final_test_rmse": "Test RMSE with all the trees. Above best_test_rmse: the last trees overfit.",
 }
+OVERFIT_HINT = "Not logged for this version (trained before the overfitting check): the next training logs it."
+
 
 st.set_page_config(page_title="NYC green taxi demand", page_icon="🚕", layout="wide")
 
@@ -323,8 +334,8 @@ def tab_models() -> None:
                "a reduced baseline showing what weather and holidays add). "
                "r2 values of two versions are only comparable when they share the same test period (split).")
     st.dataframe(
-        models[["version", "alias", "validation", "features", "created", "r2", "mae", "mae_pct", "rmse", "split",
-                "n_features", "decision", "url"]],
+        models[["version", "alias", "validation", "features", "created", "r2", "train_r2", "mae", "mae_ratio",
+                "mae_pct", "rmse", "split", "n_features", "decision", "url"]],
         hide_index=True, width="stretch",
         column_config={
             "version": st.column_config.NumberColumn("Version", format="v%d"),
@@ -332,7 +343,9 @@ def tab_models() -> None:
                 "Features", help="full: lags, calendar, weather, holidays. calendar: lags and calendar only."),
             "created": st.column_config.DatetimeColumn("Created", format="YYYY-MM-DD HH:mm"),
             "r2": st.column_config.NumberColumn("r2", format="%.3f", help=METRIC_HELP["r2"]),
+            "train_r2": st.column_config.NumberColumn("Train r2", format="%.3f", help=METRIC_HELP["train_r2"]),
             "mae": st.column_config.NumberColumn("MAE", format="%.2f", help=METRIC_HELP["mae"]),
+            "mae_ratio": st.column_config.NumberColumn("MAE ratio", format="%.2f", help=METRIC_HELP["mae_ratio"]),
             "mae_pct": st.column_config.NumberColumn("MAE %", format="percent", help=METRIC_HELP["mae_pct"]),
             "rmse": st.column_config.NumberColumn("RMSE", format="%.2f", help=METRIC_HELP["rmse"]),
             "split": "Test from",
@@ -351,6 +364,18 @@ def tab_models() -> None:
     for col, m in zip(cols, ["r2", "mae", "rmse", "ljung_box_p_lag24"]):
         value = detail["metrics"].get(m)
         col.metric(m, f"{value:.3g}" if value is not None else "-", help=METRIC_HELP[m])
+
+    st.markdown("**Overfitting check** (the model on its training data vs the test set)")
+    cols = st.columns(4)
+    for col, m in zip(cols, ["train_r2", "r2_gap", "mae_ratio", "best_n_trees"]):
+        value = detail["metrics"].get(m)
+        text = "-" if value is None else f"{value:.0f}" if m == "best_n_trees" else f"{value:.3g}"
+        col.metric(m, text, help=METRIC_HELP[m])
+    if detail["learning_curve"]:
+        with st.expander("Learning curve (error after each tree, train vs test)"):
+            st.image(detail["learning_curve"], width="stretch")
+    elif "train_r2" not in detail["metrics"]:
+        st.caption(OVERFIT_HINT)
 
     left, right = st.columns([2, 3])
     with left:

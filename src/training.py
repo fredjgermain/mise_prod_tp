@@ -1,6 +1,7 @@
 # python src/training.py
 # python src/training.py --feature-set calendar          # reduced model: lags + calendar (no weather, no holidays)
 # python src/training.py --split 2025-10-01 --no-promote
+# python src/training.py --no-early-stopping --param.n-estimators 300 --param.max-depth 5
 
 import sys
 import json
@@ -11,6 +12,7 @@ matplotlib.use("Agg")                                   # figures without a scre
 import matplotlib.pyplot as plt
 import mlflow
 import mlflow.xgboost
+import numpy as np
 import pandas as pd
 from mlflow import MlflowClient
 from mlflow.models import infer_signature
@@ -33,13 +35,15 @@ from common.model_func import split_dataset, eval
 from init_db import DEFAULT_DB
 
 
+# Overfitting fix (2026-12-13): depth 8 / min_child_weight 7 / 700 trees fitted the training period too closely
+# (test MAE / train MAE = 2.06). Shallower trees + early stopping: same test r2, ratio about 1.1 to 1.3.
 DEFAULT_PARAMS = {
-    "max_depth": 8,
+    "max_depth": 6,
     "learning_rate": 0.03,
-    "n_estimators": 700,
+    "n_estimators": 300,            # used as is only with --no-early-stopping, or when the training set is too short
     "subsample": 0.8,
     "colsample_bytree": 0.7,
-    "min_child_weight": 7,
+    "min_child_weight": 20,
 }
 
 MODEL_OUTPUT = Path(__file__).parent.parent / "artifacts" / "model.joblib"
@@ -70,6 +74,10 @@ class TrainCliDto:
     run_name: str | None = None         # default: xgb_<split>, or xgb_calendar_<split>
     promote: bool = True                # compare with @champion and promote if better
     feature_set: FeatureSet = "full"    # full, or calendar (reduced model: no weather, no holidays)
+    early_stopping: bool = True         # choose the number of trees on the last val_days of the training set
+    val_days: int = 60                  # validation slice: end of the training set, never the test set
+    patience: int = 50                  # stop after this many trees without improvement on the validation slice
+    max_trees: int = 2000               # upper bound while searching
 
 
 # MLflow helpers ---------------------------------------------------------------
@@ -83,6 +91,54 @@ def test_figure(testset: pd.DataFrame, model, features: list[str]):
     ax.legend()
     fig.tight_layout()
     return fig
+
+
+def overfit_metrics(train: dict, test: dict, curve: dict) -> dict:
+    '''Overfitting check: the model on the data it learned from (train_*) vs the test set, and the learning curve.
+    r2_gap = train r2 - test r2; mae_ratio = test MAE / train MAE (near 1: generalizes; 2 or more: overfits).
+    best_n_trees: number of trees where the test RMSE is lowest (the curve logs it, nothing is chosen with it).'''
+    test_rmse = curve["test"]
+    best = min(range(len(test_rmse)), key=test_rmse.__getitem__) if test_rmse else None
+    out = {f"train_{m}": train[m] for m in ("r2", "mae", "rmse", "mae_pct")}
+    out |= {"r2_gap": train["r2"] - test["r2"],
+            "mae_ratio": test["mae"] / train["mae"] if train["mae"] else float("nan")}
+    if best is not None:
+        out |= {"best_n_trees": best + 1, "best_test_rmse": float(test_rmse[best]),
+                "final_test_rmse": float(test_rmse[-1])}
+    return out
+
+
+def learning_curve_figure(curve: dict, best_n_trees: int | None):
+    '''RMSE after each tree, on the training set and on the test set.'''
+    fig, ax = plt.subplots(figsize=(10, 3.5))
+    trees = range(1, len(curve["train"]) + 1)
+    ax.plot(trees, curve["train"], label="train", linewidth=1)
+    ax.plot(trees, curve["test"], label="test", linewidth=1)
+    if best_n_trees:
+        ax.axvline(best_n_trees, color="grey", linestyle="--", linewidth=1, label=f"lowest test RMSE ({best_n_trees} trees)")
+    ax.set_xlabel("number of trees")
+    ax.set_ylabel("RMSE (trips per hour)")
+    ax.set_title("Learning curve: a test curve rising again while train keeps falling means overfitting")
+    ax.legend()
+    fig.tight_layout()
+    return fig
+
+
+def choose_n_trees(trainset: pd.DataFrame, features: list[str], params: dict, val_days: int,
+                   patience: int, max_trees: int) -> dict | None:
+    '''Early stopping on the last val_days of the training set (the test set is never used).
+    Returns {n_trees, val_start, val_rmse, val_r2}, or None when the training set is too short to hold out
+    val_days (less than 3 times the validation length).'''
+    val_start = trainset[TIME_FIELD].max().normalize() - pd.Timedelta(days=val_days - 1)
+    fit, val = trainset[trainset[TIME_FIELD] < val_start], trainset[trainset[TIME_FIELD] >= val_start]
+    if len(fit) < 3 * len(val):
+        return None
+    m = XGBRegressor(**(params | {"n_estimators": max_trees, "early_stopping_rounds": patience}))
+    m.fit(fit[features], fit[TARGET], eval_set=[(val[features], val[TARGET])], verbose=False)
+    pred = m.predict(val[features])
+    return {"n_trees": int(m.best_iteration) + 1, "val_start": val_start,
+            "val_rmse": float(np.sqrt(np.mean((val[TARGET].to_numpy() - pred) ** 2))),
+            "val_r2": float(r2_score(val[TARGET], pred))}
 
 
 def promote(version: str, r2: float, testset: pd.DataFrame) -> str:
@@ -129,11 +185,23 @@ def main(argv: list[str] | None = None) -> int:
         if args.metrics_out == METRIC_OUTPUT:
             args.metrics_out = METRIC_OUTPUT.with_name(f"metrics_{args.feature_set}.json")
 
+    # number of trees: early stopping on the end of the training set, then the model is refit on the whole of it
+    params = dict(args.param)
+    stopped = (choose_n_trees(trainset, features, params, args.val_days, args.patience, args.max_trees)
+               if args.early_stopping else None)
+    if stopped:
+        params["n_estimators"] = stopped["n_trees"]
+    early_stopping = "off" if not args.early_stopping else "on" if stopped else "skipped (training set too short)"
+    print(f"early stopping: {early_stopping}, {params['n_estimators']} trees")
+
     prefix = "xgb" if args.feature_set == "full" else f"xgb_{args.feature_set}"
     with mlflow.start_run(run_name=args.run_name or f"{prefix}_{split:%Y%m%d}") as run:
         mlflow.set_tags({"stage": "training", "strategy": "recursive", "model_family": "xgboost",
                          "feature_set": args.feature_set})
-        mlflow.log_params(args.param | {
+        mlflow.log_params(params | {
+            "early_stopping": early_stopping,
+            **({"val_start": stopped["val_start"].isoformat(), "patience": args.patience, "max_trees": args.max_trees}
+               if stopped else {}),
             "feature_set": args.feature_set,
             "split": split.isoformat(),
             "train_start": trainset[TIME_FIELD].min().isoformat(),
@@ -149,19 +217,31 @@ def main(argv: list[str] | None = None) -> int:
 
         # Training --------------------------------------------
         t0 = time.perf_counter()
-        model = XGBRegressor(**args.param).fit(trainset[features], trainset[TARGET])
+        # eval_set only records the error after each tree (learning curve): nothing is chosen with the test set
+        model = XGBRegressor(**params).fit(
+            trainset[features], trainset[TARGET], verbose=False,
+            eval_set=[(trainset[features], trainset[TARGET]), (testset[features], testset[TARGET])])
         train_s = time.perf_counter() - t0
+        history = model.evals_result()
+        metric_name = next(iter(history["validation_0"]))                 # rmse for reg:squarederror
+        curve = {"metric": metric_name, "train": [float(v) for v in history["validation_0"][metric_name]],
+                 "test": [float(v) for v in history["validation_1"][metric_name]]}
 
         # Evaluation ------------------------------------------
-        metrics = eval(model, testset, features, time_field=TIME_FIELD, target=TARGET) | {
-            "split_time": split.isoformat(), "n_train": len(trainset), "params": args.param,
+        metrics = eval(model, testset, features, time_field=TIME_FIELD, target=TARGET)
+        train_metrics = eval(model, trainset, features, time_field=TIME_FIELD, target=TARGET)
+        metrics |= overfit_metrics(train_metrics, metrics, curve) | {
+            "split_time": split.isoformat(), "n_train": len(trainset), "params": params,
         }
-        mlflow.log_metrics(numeric(metrics) | {"train_duration_s": train_s})
+        mlflow.log_metrics(numeric(metrics) | {"train_duration_s": train_s}
+                           | ({"val_rmse": stopped["val_rmse"], "val_r2": stopped["val_r2"]} if stopped else {}))
         mlflow.log_dict(metrics, "metrics.json")
         mlflow.log_dict({"features": features}, "features.json")
         mlflow.log_table(pd.DataFrame({"feature": features, "importance": model.feature_importances_})
                          .sort_values("importance", ascending=False), "feature_importance.json")
         mlflow.log_figure(test_figure(testset, model, features), "figures/test_last_2_weeks.png")
+        mlflow.log_figure(learning_curve_figure(curve, metrics.get("best_n_trees")), "figures/learning_curve.png")
+        mlflow.log_dict(curve, "learning_curve.json")
         plt.close("all")
 
         # model: logged + registered; the signature keeps the feature order (lags first, then exog)
@@ -181,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # local copy, kept during the transition
     args.model_out.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "features": features, "params": args.param, "feature_set": args.feature_set,
+    joblib.dump({"model": model, "features": features, "params": params, "feature_set": args.feature_set,
                  "split_time": split.isoformat(), "mlflow_run_id": run.info.run_id}, args.model_out)
     args.metrics_out.parent.mkdir(parents=True, exist_ok=True)
     args.metrics_out.write_text(json.dumps(metrics, indent=2))

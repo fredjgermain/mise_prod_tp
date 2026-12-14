@@ -294,6 +294,17 @@ def test_models_order_and_columns(mlflow_store):
     assert data.champion_version() == 2
 
 
+def test_models_overfitting_columns(mlflow_store):
+    register(training_run())                                          # v1: trained before the check
+    rid = training_run()
+    with mlflow.start_run(run_id=rid):
+        mlflow.log_metrics({"train_r2": 0.97, "r2_gap": 0.07, "mae_ratio": 1.4, "best_n_trees": 650})
+    register(rid)                                                     # v2
+    registry = data.models().set_index("version")
+    assert registry.loc[2, "train_r2"] == pytest.approx(0.97) and registry.loc[2, "mae_ratio"] == pytest.approx(1.4)
+    assert pd.isna(registry.loc[1, "train_r2"]) and pd.isna(registry.loc[1, "mae_ratio"])
+
+
 def test_models_feature_set_column(mlflow_store):
     register(training_run(r2=0.93), aliases=["champion"], feature_set="full")
     register(training_run(r2=0.90), aliases=["challenger"], feature_set="calendar")
@@ -314,7 +325,9 @@ def test_model_detail_reads_importance_and_figure(mlflow_store):
     with mlflow.start_run(run_id=rid):
         mlflow.log_table(importance, "feature_importance.json")
         mlflow.log_text("not really a png", "figures/test_last_2_weeks.png")
+        mlflow.log_text("not really a png", "figures/learning_curve.png")
     detail = data.model_detail(rid, top=5)
+    assert detail["learning_curve"].endswith("learning_curve.png")
     assert list(detail["importance"]["feature"]) == ["f29", "f28", "f27", "f26", "f25"]
     assert detail["figure"] is not None and detail["figure"].endswith("test_last_2_weeks.png")
     assert detail["params"]["split"] == "2026-02-15" and detail["metrics"]["r2"] == pytest.approx(0.9)
@@ -324,7 +337,7 @@ def test_model_detail_reads_importance_and_figure(mlflow_store):
 def test_model_detail_without_artifacts(mlflow_store):
     detail = data.model_detail(training_run())
     assert detail["importance"].empty and list(detail["importance"].columns) == ["feature", "importance"]
-    assert detail["figure"] is None
+    assert detail["figure"] is None and detail["learning_curve"] is None      # e.g. trained before the overfitting check
 
 
 # MLFLOW: FORECASTS AND DRIFT --------------------------------------------------

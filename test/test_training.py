@@ -39,10 +39,68 @@ def test_main_logs_run_and_registers_champion(fixed_db, tmp_path, mlflow_store):
     assert str(alias_version("champion")) == "1"
 
     artifacts = {a.path for a in MlflowClient().list_artifacts(run["run_id"])}
-    assert {"metrics.json", "features.json", "feature_importance.json", "figures"} <= artifacts
+    assert {"metrics.json", "features.json", "feature_importance.json", "learning_curve.json", "figures"} <= artifacts
+    figures = {a.path for a in MlflowClient().list_artifacts(run["run_id"], "figures")}
+    assert figures == {"figures/test_last_2_weeks.png", "figures/learning_curve.png"}
     features = mlflow.artifacts.load_dict(f"runs:/{run['run_id']}/features.json")["features"]
     signature = mlflow.models.get_model_info(f"models:/{MODEL_NAME}@champion").signature.inputs.input_names()
     assert signature == features and features[:len(LAG_COLS)] == LAG_COLS
+
+
+def test_overfitting_metrics_logged(fixed_db, tmp_path, mlflow_store):
+    db, _ = fixed_db
+    train(db, tmp_path)
+    run = last_run()
+    assert run["metrics.train_r2"] >= run["metrics.r2"]                    # the model fits its own data at least as well
+    assert run["metrics.r2_gap"] == pytest.approx(run["metrics.train_r2"] - run["metrics.r2"])
+    assert run["metrics.mae_ratio"] == pytest.approx(run["metrics.mae"] / run["metrics.train_mae"])
+    assert 1 <= run["metrics.best_n_trees"] <= SMALL_PARAMS["n_estimators"]
+    assert run["metrics.best_test_rmse"] <= run["metrics.final_test_rmse"]
+    curve = mlflow.artifacts.load_dict(f"runs:/{run['run_id']}/learning_curve.json")
+    assert curve["metric"] == "rmse" and len(curve["train"]) == len(curve["test"]) == SMALL_PARAMS["n_estimators"]
+    assert curve["test"][-1] == pytest.approx(run["metrics.rmse"], rel=1e-3)   # last point = the logged test RMSE
+
+
+def test_overfit_metrics_values():
+    train_m = {"r2": 0.98, "mae": 2.0, "rmse": 3.0, "mae_pct": 0.05}
+    test_m = {"r2": 0.90, "mae": 5.0, "rmse": 7.0, "mae_pct": 0.12}
+    out = training.overfit_metrics(train_m, test_m, {"train": [9, 5, 3, 2], "test": [9, 6, 5, 5.5]})
+    assert out["r2_gap"] == pytest.approx(0.08) and out["mae_ratio"] == pytest.approx(2.5)
+    assert out["best_n_trees"] == 3 and out["best_test_rmse"] == 5 and out["final_test_rmse"] == 5.5
+    assert out["train_r2"] == 0.98 and out["train_mae_pct"] == 0.05
+
+
+def test_early_stopping_chooses_trees_on_validation(fixed_db, tmp_path, mlflow_store):
+    '''Early stopping on the last 7 days of the training set; the model is refit with that number of trees.'''
+    db, _ = fixed_db
+    assert train(db, tmp_path, "--val-days", "7", "--max-trees", "200", "--patience", "10") == 0
+    run = last_run()
+    assert run["params.early_stopping"] == "on" and run["params.max_trees"] == "200"
+    n = int(run["params.n_estimators"])
+    assert 1 <= n <= 200 and run["metrics.val_r2"] > 0
+    assert pd.Timestamp(run["params.val_start"]) == pd.Timestamp(SPLIT) - pd.Timedelta(days=7)   # ends before the test set
+    assert joblib.load(tmp_path / "model.joblib")["model"].get_params()["n_estimators"] == n
+    curve = mlflow.artifacts.load_dict(f"runs:/{run['run_id']}/learning_curve.json")
+    assert len(curve["train"]) == n
+
+
+def test_early_stopping_skipped_when_training_set_too_short(fixed_db, tmp_path, mlflow_store):
+    db, _ = fixed_db                                                     # 45 days of training: 60 can't be held out
+    train(db, tmp_path)
+    run = last_run()
+    assert run["params.early_stopping"].startswith("skipped") and "params.val_start" not in run
+    assert run["params.n_estimators"] == str(SMALL_PARAMS["n_estimators"])
+
+
+def test_no_early_stopping(fixed_db, tmp_path, mlflow_store):
+    db, _ = fixed_db
+    train(db, tmp_path, "--no-early-stopping", "--val-days", "7")
+    assert last_run()["params.early_stopping"] == "off" and last_run()["params.n_estimators"] == "30"
+
+
+def test_early_stopping_on_by_default():
+    # (DEFAULT_PARAMS itself is replaced by SMALL_PARAMS in this file: see small_model)
+    assert training.TrainCliDto().early_stopping and training.TrainCliDto().val_days == 60
 
 
 def test_main_writes_local_copies(fixed_db, tmp_path, mlflow_store):
