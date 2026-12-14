@@ -140,7 +140,24 @@ PowerShell scripts, at the root of the repository:
 
 1. Open **Cloud Shell** in the [Azure portal](https://portal.azure.com) (the `>_` icon), and choose **PowerShell**. `az`, `git` and PowerShell are already installed, and you're already logged in.
 
-   To use your own machine instead: install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell), then run `az login`. Run the script from PowerShell 7 (`pwsh`), not Windows PowerShell 5.1.
+   **To use your own Windows machine instead:**
+   - Install [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (signed by Microsoft, so Smart App Control allows it):
+     ```powershell
+     winget install --id Microsoft.PowerShell --source winget
+     ```
+   - Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), if `az --version` doesn't already work:
+     ```powershell
+     winget install --id Microsoft.AzureCLI -e
+     ```
+   - Open a **new** terminal (so it finds the new programs), start PowerShell 7, then log in:
+     ```powershell
+     pwsh
+     ```
+     ```powershell
+     az login
+     ```
+   - Run the scripts from PowerShell 7, not Windows PowerShell 5.1: they start with `#Requires -Version 7.3` and refuse 5.1. PowerShell 7 installs alongside 5.1, which stays the default in many terminals. `$PSVersionTable.PSVersion` shows which one you're in.
+   - **To make PowerShell 7 the default in VS Code:** `Ctrl+Shift+P` → **Terminal: Select Default Profile** → choose **PowerShell** (the one with `pwsh` in its path, not **Windows PowerShell**), then open a new terminal. Without this, a reopened VS Code is back in 5.1, and `pwsh` must be typed again.
 
 2. Get the code, then run the script:
 
