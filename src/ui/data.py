@@ -134,7 +134,8 @@ MODEL_METRICS = ["r2", "mae", "mae_pct", "rmse", "rmse_pct", "residual_mean", "r
 def models() -> pd.DataFrame:
     '''
     Every registered version of the model, champion first, then challenger, the others, rejected last.
-    Columns: version, alias, validation, created, metrics, split, n_features, decision, run_id, url.
+    Columns: version, alias, validation, features, created, metrics, split, n_features, decision, run_id, url.
+    features: the feature set, "full" or "calendar" (versions trained before the option: "full").
     '''
     connect_mlflow()
     client = MlflowClient()
@@ -154,6 +155,7 @@ def models() -> pd.DataFrame:
             "version": int(mv.version),
             "alias": ", ".join(aliases),
             "validation": validation,
+            "features": mv.tags.get("feature_set") or run.data.params.get("feature_set") or "full",
             "created": local_time(pd.Series(pd.to_datetime([mv.creation_timestamp], unit="ms"))).iloc[0],
             **{m: run.data.metrics.get(m) for m in MODEL_METRICS},
             "split": run.data.params.get("split"),
@@ -167,7 +169,8 @@ def models() -> pd.DataFrame:
                        -int(mv.version)),
         })
     if not rows:
-        return pd.DataFrame(columns=["version", "alias", "validation", "created", *MODEL_METRICS, "decision", "run_id"])
+        return pd.DataFrame(columns=["version", "alias", "validation", "features", "created", *MODEL_METRICS,
+                                     "decision", "run_id"])
     return pd.DataFrame(rows).sort_values("_order").drop(columns="_order").reset_index(drop=True)
 
 

@@ -109,6 +109,17 @@ def test_main_missing_exog_raises(trained):
         forecasting.main(["--db", str(db), "--model", str(model_out), "--horizon", str(24 * 12), "--no-fetch-future", "--no-log"])
 
 
+def test_main_with_calendar_model(trained):
+    '''The reduced model (lags + calendar) forecasts with the same code: its signature selects its columns.'''
+    db, taxi_df, _ = trained
+    split = (taxi_df["time"].max() - pd.Timedelta(days=15)).strftime("%Y-%m-%d")
+    assert training.main(["--split", split, "--db", str(db), "--feature-set", "calendar", "--no-promote"]) == 0
+    _, features, _ = forecasting.load(f"models:/{MODEL_NAME}/2")
+    assert len(features) < len(forecasting.load(f"models:/{MODEL_NAME}/1")[1])
+    assert forecasting.main(["--db", str(db), "--model", f"models:/{MODEL_NAME}/2", "--horizon", "5",
+                             "--no-fetch-future", "--no-log"]) == 0
+
+
 def test_main_without_champion_fails(recent_db, mlflow_store):
     db, _ = recent_db
     with pytest.raises(Exception):

@@ -51,13 +51,13 @@ def log_run(experiment: str, days_ago: float = 0, params=None, metrics=None, tag
     return rid
 
 
-def register(run_id: str, validation: str = "passed", aliases=()) -> int:
+def register(run_id: str, validation: str = "passed", aliases=(), feature_set: str | None = None) -> int:
     '''Register a version pointing at the run (no real model needed to read the registry).'''
     client = MlflowClient()
     if not client.search_registered_models(f"name='{MODEL_NAME}'"):
         client.create_registered_model(MODEL_NAME)
-    mv = client.create_model_version(MODEL_NAME, source=f"runs:/{run_id}/model", run_id=run_id,
-                                     tags={"validation": validation})
+    tags = {"validation": validation} | ({"feature_set": feature_set} if feature_set else {})
+    mv = client.create_model_version(MODEL_NAME, source=f"runs:/{run_id}/model", run_id=run_id, tags=tags)
     for alias in aliases:
         client.set_registered_model_alias(MODEL_NAME, alias, mv.version)
     return int(mv.version)
@@ -275,7 +275,7 @@ def test_source_summary_uses_last_report_of_each_source(fixed_db):
 # MLFLOW: REGISTRY -------------------------------------------------------------
 def test_models_empty_store(mlflow_store):
     registry = data.models()
-    assert registry.empty and {"version", "alias", "r2"} <= set(registry.columns)
+    assert registry.empty and {"version", "alias", "features", "r2"} <= set(registry.columns)
     assert data.champion_version() is None
 
 
@@ -292,6 +292,15 @@ def test_models_order_and_columns(mlflow_store):
     assert registry["created"].dt.tz is None
     assert registry["url"].str.contains("/#/experiments/").all()
     assert data.champion_version() == 2
+
+
+def test_models_feature_set_column(mlflow_store):
+    register(training_run(r2=0.93), aliases=["champion"], feature_set="full")
+    register(training_run(r2=0.90), aliases=["challenger"], feature_set="calendar")
+    register(training_run(r2=0.91))                                    # trained before the option: full
+    registry = data.models().set_index("version")
+    assert registry.loc[1, "features"] == "full" and registry.loc[2, "features"] == "calendar"
+    assert registry.loc[3, "features"] == "full"
 
 
 def test_models_two_aliases_on_one_version(mlflow_store):

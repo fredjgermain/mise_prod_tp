@@ -9,7 +9,7 @@ from mlflow import MlflowClient
 
 import training
 from common.tracking import MODEL_NAME, alias_version
-from domain.feature_engineering import LAG_COLS
+from domain.feature_engineering import LAG_COLS, calendar_columns
 
 SMALL_PARAMS = {"max_depth": 3, "learning_rate": 0.3, "n_estimators": 30}
 SPLIT = "2026-02-15"                                   # fixed_db: 2026-01-01 .. 2026-03-01
@@ -96,6 +96,37 @@ def test_no_promote(fixed_db, tmp_path, mlflow_store):
     db, _ = fixed_db
     train(db, tmp_path, "--no-promote")
     assert last_run()["tags.registry"] == "v1 registered" and alias_version("champion") is None
+
+
+def test_calendar_feature_set(fixed_db, tmp_path, mlflow_store):
+    '''Reduced model: lags + calendar only, logged and registered next to the full model, compared to the champion.'''
+    db, _ = fixed_db
+    train(db, tmp_path)                                                   # v1: full, champion
+    full = mlflow.artifacts.load_dict(f"runs:/{last_run()['run_id']}/features.json")["features"]
+    assert train(db, tmp_path, "--feature-set", "calendar") == 0           # v2: calendar
+    run = last_run()
+    assert run["tags.feature_set"] == "calendar" and run["params.feature_set"] == "calendar"
+    assert run["tags.mlflow.runName"].startswith("xgb_calendar_")
+    features = mlflow.artifacts.load_dict(f"runs:/{run['run_id']}/features.json")["features"]
+    assert features == LAG_COLS + calendar_columns()                       # lags first, then calendar, nothing else
+    assert len(features) < len(full) and run["params.n_features"] == str(len(features))
+    assert mlflow.models.get_model_info(f"models:/{MODEL_NAME}/2").signature.inputs.input_names() == features
+    client = MlflowClient()
+    assert client.get_model_version(MODEL_NAME, "2").tags["feature_set"] == "calendar"
+    assert client.get_model_version(MODEL_NAME, "1").tags["feature_set"] == "full"
+    assert run["tags.registry"].startswith("v2 ") and "metrics.champion_r2" in run   # compared with the full champion
+
+
+def test_calendar_default_local_copies_dont_overwrite_full(fixed_db, tmp_path, mlflow_store, monkeypatch):
+    monkeypatch.setattr(training, "MODEL_OUTPUT", tmp_path / "model.joblib")
+    monkeypatch.setattr(training, "METRIC_OUTPUT", tmp_path / "metrics.json")
+    db, _ = fixed_db
+    for feature_set in ("full", "calendar"):
+        assert training.main(["--split", SPLIT, "--db", str(db), "--feature-set", feature_set,
+                              "--model-out", str(training.MODEL_OUTPUT), "--metrics-out", str(training.METRIC_OUTPUT)]) == 0
+    assert joblib.load(tmp_path / "model.joblib")["feature_set"] == "full"
+    assert joblib.load(tmp_path / "model_calendar.joblib")["feature_set"] == "calendar"
+    assert (tmp_path / "metrics_calendar.json").exists()
 
 
 def test_main_with_postgresql_source(fixed_db, tmp_path, mlflow_store, monkeypatch):

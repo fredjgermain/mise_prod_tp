@@ -8,7 +8,7 @@ import domain.holiday as holiday
 import domain.taxi as taxi
 import domain.weather as weather
 from conftest import make_holiday, make_taxi, make_weather
-from domain.feature_engineering import (HISTORY_HOURS, LAG_COLS, calendar_features, exog_features,
+from domain.feature_engineering import (HISTORY_HOURS, LAG_COLS, calendar_columns, calendar_features, exog_features,
                                         features_engineering, lags_compute, lags_from_end)
 from domain.sources import HOLIDAY_SOURCE, TAXI_SOURCE, WEATHER_SOURCE
 
@@ -85,6 +85,17 @@ def test_exog_features_drops_hours_without_weather():
     interval = P.closed(T0, T0 + 47 * H)
     dfw, dfh = exog_inputs(T0, T0)                                          # only the first day
     assert len(exog_features(interval, dfw, dfh)) == 24
+
+
+def test_calendar_columns_are_the_calendar_features():
+    probe = calendar_features(pd.DataFrame({"time": [T0]}))
+    columns = calendar_columns()
+    assert columns == [c for c in probe.columns if c not in ("time", "date")]
+    assert "hour_sin" in columns and "month_12" in columns and "dayofweek_6" in columns
+    dfw, dfh = exog_inputs(T0, T0 + 23 * H)
+    exog = exog_features(P.closed(T0, T0 + 23 * H), dfw, dfh).drop(columns=["time"])
+    assert set(columns) < set(exog.columns)                                 # weather and holiday columns are the rest
+    assert not set(columns) & set(LAG_COLS)
 
 
 def test_features_engineering_order_lags_then_exog():

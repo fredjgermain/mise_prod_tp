@@ -42,6 +42,13 @@ def calendar_features(_df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def calendar_columns() -> list[str]:
+    '''Names of the feature columns calendar_features adds, in its order (the "calendar" feature set).
+    Read from calendar_features itself, so the list follows any change to it.'''
+    probe = calendar_features(pd.DataFrame({TIME_FIELD: [pd.Timestamp("2000-01-01")]}))
+    return [c for c in probe.columns if c not in (TIME_FIELD, 'date')]
+
+
 # LAGS ---------------------------------------------------- 
 #Y_NAME = 'Y'
 

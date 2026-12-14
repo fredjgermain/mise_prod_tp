@@ -319,13 +319,17 @@ def tab_models() -> None:
 
     st.subheader("Registered versions")
     st.caption("Champion first, then challenger, the others, rejected last. "
+               "Two models: **full** (lags, calendar, weather, holidays) and **calendar** (lags and calendar only, "
+               "a reduced baseline showing what weather and holidays add). "
                "r2 values of two versions are only comparable when they share the same test period (split).")
     st.dataframe(
-        models[["version", "alias", "validation", "created", "r2", "mae", "mae_pct", "rmse", "split", "n_features",
-                "decision", "url"]],
+        models[["version", "alias", "validation", "features", "created", "r2", "mae", "mae_pct", "rmse", "split",
+                "n_features", "decision", "url"]],
         hide_index=True, width="stretch",
         column_config={
             "version": st.column_config.NumberColumn("Version", format="v%d"),
+            "features": st.column_config.TextColumn(
+                "Features", help="full: lags, calendar, weather, holidays. calendar: lags and calendar only."),
             "created": st.column_config.DatetimeColumn("Created", format="YYYY-MM-DD HH:mm"),
             "r2": st.column_config.NumberColumn("r2", format="%.3f", help=METRIC_HELP["r2"]),
             "mae": st.column_config.NumberColumn("MAE", format="%.2f", help=METRIC_HELP["mae"]),
@@ -336,7 +340,8 @@ def tab_models() -> None:
             "url": st.column_config.LinkColumn("MLflow", display_text="open run"),
         })
 
-    labels = {f"v{r.version}" + (f" ({r.alias})" if r.alias else "") + (" (rejected)" if r.validation == "rejected" else ""): r
+    labels = {f"v{r.version} {r.features}" + (f" ({r.alias})" if r.alias else "")
+              + (" (rejected)" if r.validation == "rejected" else ""): r
               for r in models.itertuples()}
     choice = st.selectbox("Details of", list(labels))
     row = labels[choice]

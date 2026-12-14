@@ -1,4 +1,5 @@
 # python src/training.py
+# python src/training.py --feature-set calendar          # reduced model: lags + calendar (no weather, no holidays)
 # python src/training.py --split 2025-10-01 --no-promote
 
 import sys
@@ -16,6 +17,7 @@ from mlflow.models import infer_signature
 from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 from sklearn.metrics import r2_score
 import tyro
 
@@ -26,7 +28,7 @@ from common.ports import IRepository
 from common.ingestor import Ingestor
 from common.tracking import MODEL_NAME, TRAINING_EXPERIMENT, alias_version, numeric, setup_mlflow
 from domain.sources import TAXI_SOURCE, WEATHER_SOURCE, HOLIDAY_SOURCE
-from domain.feature_engineering import features_engineering, LAG_COLS, HISTORY_HOURS, TARGET, TIME_FIELD
+from domain.feature_engineering import features_engineering, calendar_columns, LAG_COLS, HISTORY_HOURS, TARGET, TIME_FIELD
 from common.model_func import split_dataset, eval
 from init_db import DEFAULT_DB
 
@@ -44,6 +46,19 @@ MODEL_OUTPUT = Path(__file__).parent.parent / "artifacts" / "model.joblib"
 METRIC_OUTPUT = Path(__file__).parent.parent / "artifacts" / "metrics.json"
 MIN_R2 = 0.85               # quality gate: below it, the version is registered but never promoted
 
+# Two models, compared in the same registry (champion / challenger):
+#   full:     lags + calendar + weather + holidays (the main model)
+#   calendar: lags + calendar only, a reduced baseline: shows what weather and holidays add
+FeatureSet = Literal["full", "calendar"]
+
+
+def select_features(features: list[str], feature_set: FeatureSet) -> list[str]:
+    '''The features of a feature set, in the training order (lags first, then exogenous).'''
+    if feature_set == "full":
+        return list(features)
+    keep = set(LAG_COLS) | set(calendar_columns())
+    return [f for f in features if f in keep]
+
 
 @dataclass
 class TrainCliDto:
@@ -52,8 +67,9 @@ class TrainCliDto:
     db: Path = DEFAULT_DB
     model_out: Path = MODEL_OUTPUT
     metrics_out: Path = METRIC_OUTPUT
-    run_name: str | None = None         # default: xgb_<split>
+    run_name: str | None = None         # default: xgb_<split>, or xgb_calendar_<split>
     promote: bool = True                # compare with @champion and promote if better
+    feature_set: FeatureSet = "full"    # full, or calendar (reduced model: no weather, no holidays)
 
 
 # MLflow helpers ---------------------------------------------------------------
@@ -103,11 +119,22 @@ def main(argv: list[str] | None = None) -> int:
     dfh, _ = Ingestor(repo, HOLIDAY_SOURCE).ingest_curated()
 
     dffeat, features = features_engineering(train_interval, dft, dfw, dfh)
+    features = select_features(features, args.feature_set)
     trainset, testset, split = split_dataset(dffeat, TIME_FIELD, args.split)
 
-    with mlflow.start_run(run_name=args.run_name or f"xgb_{split:%Y%m%d}") as run:
-        mlflow.set_tags({"stage": "training", "strategy": "recursive", "model_family": "xgboost"})
+    # local copies: one per feature set, so training both doesn't overwrite the main model's
+    if args.feature_set != "full":
+        if args.model_out == MODEL_OUTPUT:
+            args.model_out = MODEL_OUTPUT.with_name(f"model_{args.feature_set}.joblib")
+        if args.metrics_out == METRIC_OUTPUT:
+            args.metrics_out = METRIC_OUTPUT.with_name(f"metrics_{args.feature_set}.json")
+
+    prefix = "xgb" if args.feature_set == "full" else f"xgb_{args.feature_set}"
+    with mlflow.start_run(run_name=args.run_name or f"{prefix}_{split:%Y%m%d}") as run:
+        mlflow.set_tags({"stage": "training", "strategy": "recursive", "model_family": "xgboost",
+                         "feature_set": args.feature_set})
         mlflow.log_params(args.param | {
+            "feature_set": args.feature_set,
             "split": split.isoformat(),
             "train_start": trainset[TIME_FIELD].min().isoformat(),
             "test_end": testset[TIME_FIELD].max().isoformat(),
@@ -145,15 +172,16 @@ def main(argv: list[str] | None = None) -> int:
             input_example=X_example,
             registered_model_name=MODEL_NAME,
             metadata={"direct": False, "lag_cols": LAG_COLS, "history_hours": HISTORY_HOURS,
-                      "split_time": split.isoformat()},
+                      "split_time": split.isoformat(), "feature_set": args.feature_set},
         )
         version = str(info.registered_model_version)
+        MlflowClient().set_model_version_tag(MODEL_NAME, version, "feature_set", args.feature_set)
         decision = promote(version, metrics["r2"], testset) if args.promote else f"v{version} registered"
         mlflow.set_tag("registry", decision)
 
     # local copy, kept during the transition
     args.model_out.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "features": features, "params": args.param,
+    joblib.dump({"model": model, "features": features, "params": args.param, "feature_set": args.feature_set,
                  "split_time": split.isoformat(), "mlflow_run_id": run.info.run_id}, args.model_out)
     args.metrics_out.parent.mkdir(parents=True, exist_ok=True)
     args.metrics_out.write_text(json.dumps(metrics, indent=2))
